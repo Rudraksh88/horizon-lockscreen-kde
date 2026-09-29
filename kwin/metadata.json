@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Name": "Horizon Lock",
+        "Description": "Cinematic blur, scale and horizon transitions for the KDE lockscreen",
+        "Category": "Appearance",
+        "License": "GPL-2.0-or-later",
+        "EnabledByDefault": false
+    }
+}

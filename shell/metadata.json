@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Shell",
+    "KPlugin": {
+        "Id": "org.rtx.horizon",
+        "Name": "Horizon Lock",
+        "Description": "Minimal cinematic lockscreen with the standard Plasma desktop as fallback",
+        "Version": "0.2.0",
+        "License": "GPL-2.0-or-later"
+    },
+    "X-Plasma-APIVersion": "2",
+    "X-Plasma-FallbackPackage": "org.kde.plasma.desktop"
+}
