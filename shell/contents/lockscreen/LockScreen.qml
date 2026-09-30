@@ -53,14 +53,17 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
-        background: GlassPanel {
+        // No surface: only a vibrant pill, light added to the wallpaper, fading
+        // in on hover and keyboard focus.
+        background: Item {
             implicitHeight: 30
-            backdrop: control.greeterItem.backdrop
-            refraction: 4
-            bevel: 10
-            frost: control.down ? 0.2 : control.hovered || control.visualFocus ? 0.14 : 0.07
-            rim: control.visualFocus ? 0.8 : 0.45
-            shadow: 0.14
+            VibrantPill {
+                pillWidth: parent.width
+                pillHeight: parent.height
+                lift: control.down ? 0.2 : 0.14
+                opacity: control.hovered || control.visualFocus || control.down ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutQuad } }
+            }
         }
     }
 
@@ -134,8 +137,9 @@ Item {
     RowLayout {
         // Moves with the greeter's foreground.
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 20 - greeter.foregroundShift }
-        spacing: 10
+        spacing: 4
         opacity: greeter.foregroundOpacity
+        // Together at the bottom left: the keyboard, its layout and Switch User.
         FooterButton {
             greeterItem: greeter
             text: qsTr("Keyboard")
@@ -159,8 +163,8 @@ Item {
             Accessible.name: qsTr("Switch keyboard layout")
             onClicked: layoutSwitcher.keyboardLayout.switchToNextLayout()
         }
-        Item { Layout.fillWidth: true }
         FooterButton { greeterItem: greeter; text: qsTr("Switch User"); visible: sessions.canSwitchUser; onClicked: { greeter.clearSecret(); sessions.switchUser(); } }
+        Item { Layout.fillWidth: true }
         FooterButton { greeterItem: greeter; text: qsTr("Sleep"); visible: root.suspendToRamSupported; onClicked: { greeter.clearSecret(); root.suspendToRam(); } }
         Breeze.Battery {}
     }

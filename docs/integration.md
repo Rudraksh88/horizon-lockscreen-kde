@@ -8,6 +8,9 @@
 - `shaders/glass.frag`, `shaders/glass-text.frag`, `shaders/glass-field.frag`,
   `shaders/glass-shadow.frag`: the greeter's liquid glass panes and clock,
   compiled with Qt ShaderTools.
+- `shaders/glass-capsule.frag`, `shaders/vibrant-pill.frag`: the password field
+  and the footer buttons' hover, ported from the Surfboard dock's Stacks grid
+  (its search field's glass capsule and its vibrant highlight).
 - `qml/`, `src/`: standalone synthetic-desktop motion preview.
 - `scripts/manage.py`: user-local installation, activation, and restoration.
 

@@ -45,6 +45,8 @@ Item {
     readonly property bool glass: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property string displayFont: Qt.fontFamilies().includes("SF Pro Display") ? "SF Pro Display" : "Inter Display"
     readonly property string textFont: Qt.fontFamilies().includes("SF Pro Text") ? "SF Pro Text" : "Inter"
+    // The Stacks grid's type, which its search field uses.
+    readonly property string fieldFont: Qt.fontFamilies().includes("Inter Variable") ? "Inter Variable" : textFont
     signal unlockReady()
 
     function driftAt(time: real): real {
@@ -240,30 +242,45 @@ Item {
                 font { family: root.textFont; pixelSize: 15; weight: Font.DemiBold }
                 textFormat: Text.PlainText
             }
-            GlassPanel {
+            // The password field: the Stacks grid's search field (svelte-dock
+            // stacks/ui/HeaderActions.qml), its glass capsule, type and
+            // trailing action.
+            GlassCapsule {
                 id: field
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 264
-                height: 40
+                width: 232
+                height: 38
                 backdrop: backdrop
-                frost: password.activeFocus ? 0.12 : 0.08
-                rim: password.activeFocus ? 0.75 : 0.5
                 TextField {
                     id: password
                     objectName: "passwordField"
-                    anchors { left: parent.left; right: submitButton.left; top: parent.top; bottom: parent.bottom; leftMargin: 8; rightMargin: 4 }
+                    anchors { left: parent.left; right: submitButton.left; top: parent.top; bottom: parent.bottom; leftMargin: 16; rightMargin: 2 }
+                    leftPadding: 0
+                    rightPadding: 0
+                    topPadding: 0
+                    bottomPadding: 0
+                    verticalAlignment: TextInput.AlignVCenter
                     enabled: !root.submitting && !cooldown.running && !root.confirmUnlock
                     text: PasswordSync.password
                     placeholderText: root.confirmUnlock ? qsTr("Ready to unlock") : root.secretPrompt ? qsTr("Enter Password") : root.authentication.prompt
                     echoMode: root.secretPrompt ? TextInput.Password : TextInput.Normal
                     passwordCharacter: "●"
                     inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | (root.secretPrompt ? Qt.ImhHiddenText : 0)
-                    color: "white"
-                    placeholderTextColor: Qt.rgba(1, 1, 1, 0.62)
-                    selectionColor: Qt.rgba(1, 1, 1, 0.3)
+                    color: Qt.rgba(1, 1, 1, 0.92)
+                    placeholderTextColor: Qt.rgba(1, 1, 1, 0.45)
+                    // The grid's selection fill, as the user's dock sets it.
+                    selectionColor: "#067ce2"
                     selectedTextColor: "white"
                     background: Item {}
-                    font { family: root.textFont; pixelSize: 13; letterSpacing: root.secretPrompt && text.length > 0 ? 1.5 : 0 }
+                    font {
+                        family: root.fieldFont
+                        pixelSize: root.secretPrompt && text.length > 0 ? 12 : 14
+                        weight: 550
+                        variableAxes: ({ "wght": 550 })
+                        features: ({ "cv03": 1, "cv04": 1, "ss04": 1 })
+                        letterSpacing: root.secretPrompt && text.length > 0 ? 2 : -0.1
+                    }
+                    renderType: Text.NativeRendering
                     selectByMouse: true
                     Accessible.name: root.secretPrompt ? qsTr("Password") : qsTr("Authentication response")
                     onAccepted: root.submit()
@@ -272,28 +289,40 @@ Item {
                     Keys.onPressed: event => { root.startAuthentication(); event.accepted = false; }
                     Keys.onEscapePressed: root.clearSecret()
                 }
-                Button {
+                // Unlock: appears with something to send, as the search field's
+                // clear button does with text, and turns while it is checked.
+                AbstractButton {
                     id: submitButton
                     objectName: "submitButton"
+                    readonly property bool wanted: password.length > 0 || root.confirmUnlock || root.submitting || activeFocus
                     anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
-                    width: 28
-                    height: 28
-                    text: root.submitting ? "…" : "→"
+                    width: 30
+                    height: parent.height
                     enabled: !root.submitting && !cooldown.running
-                    opacity: password.length > 0 || root.confirmUnlock || submitButton.activeFocus ? 1 : 0.55
+                    focusPolicy: Qt.TabFocus
+                    opacity: wanted ? 1 : 0
+                    visible: wanted || opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
                     Accessible.name: qsTr("Unlock")
-                    background: Rectangle {
-                        radius: height / 2
-                        color: Qt.rgba(1, 1, 1, submitButton.activeFocus || submitButton.hovered ? 0.34 : 0.2)
-                        border.color: Qt.rgba(1, 1, 1, 0.3)
+                    background: null
+                    contentItem: Item {
+                        FieldGlyph {
+                            anchors.centerIn: parent
+                            width: 22
+                            height: 22
+                            visible: !root.submitting
+                            scale: submitButton.pressed ? 0.88 : 1
+                            color: submitButton.hovered || submitButton.activeFocus ? Qt.rgba(1, 1, 1, 0.9) : Qt.rgba(1, 1, 1, 0.7)
+                            Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                        }
+                        Spinner {
+                            anchors.centerIn: parent
+                            size: 16
+                            visible: root.submitting
+                            color: Qt.rgba(1, 1, 1, 0.75)
+                        }
                     }
-                    contentItem: Text {
-                        text: submitButton.text
-                        color: "white"
-                        font { family: root.textFont; pixelSize: 15; weight: Font.DemiBold }
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
                     onClicked: root.submit()
                 }
             }
