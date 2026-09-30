@@ -46,7 +46,8 @@ Item {
         autoPaddingEnabled: false
         blurEnabled: true
         blurMax: 64
-        blur: Math.min(1, glyphs.font.pixelSize * 0.1 / 64)
+        // blur: Math.min(1, glyphs.font.pixelSize * 0.1 / 64)
+        blur: 64
     }
     ShaderEffect {
         x: glyphs.x

@@ -140,9 +140,9 @@ Item {
             backdrop: backdrop
             clearBackdrop: backdropSource
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.round(root.height * 0.07)
+            y: Math.round(root.height * 0.1)
             text: Qt.formatDate(root.now, "ddd MMM d")
-            font { family: root.displayFont; pixelSize: Math.round(Math.max(16, root.height * 0.027)); weight: Font.DemiBold }
+            font { family: root.displayFont; pixelSize: Math.round(Math.max(16, root.height * 0.027)); weight: Font.Medium }
             refraction: 0
             clarity: 0
             lift: 0.66
@@ -155,9 +155,10 @@ Item {
             clearBackdrop: backdropSource
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: date.bottom
-            anchors.topMargin: -Math.round(root.height * 0.012)
-            text: Qt.formatTime(root.now, "hh:mm")
-            font { family: root.displayFont; pixelSize: Math.round(root.height * 0.14); weight: Font.DemiBold; letterSpacing: -root.height * 0.002 }
+            anchors.topMargin: -Math.round(root.height * 0.005)
+            // text: Qt.formatTime(root.now, "hh:mm")
+            text: Qt.formatTime(root.now, "hh:mm ap").replace(/[a-zA-Z]/g, "").trim()
+            font { family: root.displayFont; pixelSize: Math.round(root.height * 0.123); weight: Font.Light; letterSpacing: -root.height * 0.002 }
         }
 
         Column {
@@ -197,6 +198,7 @@ Item {
                     anchors.fill: face
                     visible: false
                     layer.enabled: root.glass
+                    layer.smooth: true
                     Rectangle { anchors.fill: parent; radius: width / 2 }
                 }
                 Text {
