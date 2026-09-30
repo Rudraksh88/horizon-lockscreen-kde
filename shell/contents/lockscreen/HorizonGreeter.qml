@@ -167,9 +167,10 @@ Item {
             text: Qt.formatDate(root.now, "ddd MMM d")
             font { family: root.displayFont; pixelSize: Math.round(Math.max(16, root.height * 0.027)); weight: Font.Medium }
             refraction: 0
-            clarity: 0
+            blur: 1
             lift: 0.66
             rim: 0.18
+            outline: 0
             shadow: 0.2
         }
         GlassText {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import QtQuick
-import QtQuick.Effects
 
 // Text cast in liquid glass.
 Item {
@@ -10,15 +9,25 @@ Item {
     required property Item clearBackdrop
     property alias text: glyphs.text
     property alias font: glyphs.font
-    property real refraction: glyphs.font.pixelSize * 0.06
-    // How much of the unblurred backdrop shows through.
-    property real clarity: 0.2
-    property real lift: 0.36
-    property real rim: 0.9
-    property real shadow: 0.3
+    // How far in from the outline the glass rounds off to its flat top.
+    property real bevel: Math.max(1.5, glyphs.font.pixelSize * 0.02)
+    // How far the steepest glass bends the backdrop, and how much more blue
+    // bends than red there, as a share of it.
+    property real refraction: glyphs.font.pixelSize * 0.1
+    property real dispersion: 0.3
+    // How much of the backdrop shows through blurred, from 0 to 1.
+    property real blur: 0.55
+    // How much the glass lightens what it shows.
+    property real lift: 0.2
+    // The specular rim's strength, and the dark outline's.
+    property real rim: 0.5
+    property real outline: 0.13
+    property real shadow: 0
     readonly property bool effects: GraphicsInfo.api !== GraphicsInfo.Software
-    // Room around the glyphs for their bevel and shadow.
-    readonly property real pad: Math.ceil(glyphs.font.pixelSize * 0.12)
+    // The field's deviation: the distance it resolves reaches 3 sigma, past the bevel.
+    readonly property real sigma: Math.max(0.75, bevel * 0.5)
+    // Room around the glyphs for the field to fall off, and for the outline and shadow.
+    readonly property real pad: Math.ceil(Math.max(glyphs.font.pixelSize * 0.12, 3 * sigma + 3))
     implicitWidth: glyphs.implicitWidth - 2 * pad
     implicitHeight: glyphs.implicitHeight - 2 * pad
 
@@ -29,25 +38,43 @@ Item {
         y: -glass.pad
         padding: glass.pad
         color: "white"
+        // Exact outlines: distance-field text facets curves this large, and
+        // its subpixel antialiasing fringes them, which the rim would trace.
+        renderType: glass.effects ? Text.CurveRendering : Text.QtRendering
         opacity: glass.effects ? 1 : 0.92
         visible: !glass.effects
         layer.enabled: glass.effects
+        layer.smooth: true
     }
-    // Blurring the mask gives each stroke a rounded profile.
-    MultiEffect {
-        id: bevelLayer
+    // The coverage, blurred along each axis in turn. Half floats keep its
+    // gentle slopes smooth enough to differentiate.
+    ShaderEffect {
+        id: across
         x: glyphs.x
         y: glyphs.y
         width: glyphs.width
         height: glyphs.height
-        source: glyphs
         visible: false
         layer.enabled: glass.effects
-        autoPaddingEnabled: false
-        blurEnabled: true
-        blurMax: 64
-        // blur: Math.min(1, glyphs.font.pixelSize * 0.1 / 64)
-        blur: 64
+        layer.smooth: true
+        layer.format: ShaderEffectSource.RGBA16F
+        readonly property Item source: glyphs
+        readonly property vector2d stride: Qt.vector2d(glass.sigma / 4 / width, 0)
+        fragmentShader: Qt.resolvedUrl("glass-field.frag.qsb")
+    }
+    ShaderEffect {
+        id: blurred
+        x: glyphs.x
+        y: glyphs.y
+        width: glyphs.width
+        height: glyphs.height
+        visible: false
+        layer.enabled: glass.effects
+        layer.smooth: true
+        layer.format: ShaderEffectSource.RGBA16F
+        readonly property Item source: across
+        readonly property vector2d stride: Qt.vector2d(0, glass.sigma / 4 / height)
+        fragmentShader: Qt.resolvedUrl("glass-field.frag.qsb")
     }
     ShaderEffect {
         x: glyphs.x
@@ -59,13 +86,17 @@ Item {
         readonly property real shift: glass.backdrop.shift
         readonly property Item clear: glass.clearBackdrop
         readonly property Item mask: glyphs
-        readonly property Item bevel: bevelLayer
+        readonly property Item field: blurred
         readonly property vector2d effectSize: Qt.vector2d(width, height)
         readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)
+        readonly property real sigma: glass.sigma
+        readonly property real bevel: glass.bevel
         readonly property real refraction: glass.refraction
-        readonly property real clarity: glass.clarity
+        readonly property real dispersion: glass.dispersion
+        readonly property real blur: Math.min(1, Math.max(0, glass.blur))
         readonly property real lift: glass.lift
         readonly property real rim: glass.rim
+        readonly property real outline: glass.outline
         readonly property real shadow: glass.shadow
         // OpenGL's window coordinates start at the bottom.
         readonly property real flipY: GraphicsInfo.api === GraphicsInfo.OpenGL ? 1 : 0

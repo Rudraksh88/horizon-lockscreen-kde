@@ -1,8 +1,12 @@
 #version 440
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Glyphs of liquid glass. `mask` is the text's coverage and `bevel` a blurred
-// copy of it, which gives each stroke a rounded profile: its slope bends the
-// backdrop and catches the light at the rims.
+// Glyphs of liquid glass. `mask` is the text's coverage and `field` a Gaussian
+// blur of it with deviation `sigma`, from which each pixel's signed distance to
+// the glyph outline follows. The glass is flat on top and rounds off over
+// `bevel` at the outline. Its slope bends the backdrop, with a little dispersion,
+// and shapes the light: a specular rim composited like SwiftUI's plusLighter,
+// and a dark outline outside the glyph like plusDarker, which fades where the
+// rim catches the light.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -10,10 +14,14 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     vec2 effectSize;
     vec2 windowSize;
+    float sigma;
+    float bevel;
     float refraction;
-    float clarity;
+    float dispersion;
+    float blur;
     float lift;
     float rim;
+    float outline;
     float shadow;
     float flipY;
     float shift;
@@ -21,7 +29,7 @@ layout(std140, binding = 0) uniform buf {
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D clear;
 layout(binding = 3) uniform sampler2D mask;
-layout(binding = 4) uniform sampler2D bevel;
+layout(binding = 4) uniform sampler2D field;
 
 // Where a window position finds the backdrop while the wallpaper on screen is
 // drifted by `shift`, as KWin's Horizon effect draws it.
@@ -31,48 +39,134 @@ vec2 backdropAt(vec2 window) {
     return vec2(0.5 + (at.x - 0.5) * zoom, 0.5 + (at.y - 0.5) * zoom - shift);
 }
 
+// The inverse error function (Giles, 2010), in single precision.
+float erfinv(float x) {
+    float w = -log((1.0 - x) * (1.0 + x));
+    float p;
+    if (w < 5.0) {
+        w -= 2.5;
+        p = 2.81022636e-08;
+        p = 3.43273939e-07 + p * w;
+        p = -3.5233877e-06 + p * w;
+        p = -4.39150654e-06 + p * w;
+        p = 0.00021858087 + p * w;
+        p = -0.00125372503 + p * w;
+        p = -0.00417768164 + p * w;
+        p = 0.246640727 + p * w;
+        p = 1.50140941 + p * w;
+    } else {
+        w = sqrt(w) - 3.0;
+        p = -0.000200214257;
+        p = 0.000100950558 + p * w;
+        p = 0.00134934322 + p * w;
+        p = -0.00367342844 + p * w;
+        p = 0.00573950773 + p * w;
+        p = -0.0076224613 + p * w;
+        p = 0.00943887047 + p * w;
+        p = 1.00167406 + p * w;
+        p = 2.83297682 + p * w;
+    }
+    return p * x;
+}
+
+// Signed distance to the outline, positive inside, in logical pixels. A
+// Gaussian-blurred straight edge is the normal distribution's CDF of the
+// distance, so its inverse recovers the distance within about 3 sigma.
+float distanceAt(vec2 at) {
+    float f = clamp(texture(field, at).a, 1e-4, 1.0 - 1e-4);
+    return sigma * 1.41421356 * erfinv(2.0 * f - 1.0);
+}
+
+vec3 backdrop(sampler2D image, vec2 window, vec2 offset) {
+    // Dispersion: red bends least and blue most.
+    return vec3(texture(image, backdropAt(window + offset * (1.0 - dispersion))).r,
+                texture(image, backdropAt(window + offset)).g,
+                texture(image, backdropAt(window + offset * (1.0 + dispersion))).b);
+}
+
 void main() {
+    // Device pixels per logical pixel, from how fast the texture coordinate changes.
     float dpr = 1.0 / max(abs(dFdx(qt_TexCoord0.x)) * effectSize.x, 1e-4);
+    float hairline = 1.0 / dpr;
     vec2 window = gl_FragCoord.xy / dpr;
     if (flipY > 0.5) window.y = windowSize.y - window.y;
 
     float coverage = texture(mask, qt_TexCoord0).a;
-    // A soft shadow under the strokes keeps them legible on bright wallpapers.
-    float shade = shadow * texture(bevel, qt_TexCoord0 - vec2(0.0, 4.0) / effectSize).a * (1.0 - coverage);
-    if (coverage <= 0.0) {
+    // A tight shadow under the strokes keeps them legible on bright wallpapers.
+    float shade = shadow * texture(field, qt_TexCoord0 - vec2(0.0, sigma) / effectSize).a * (1.0 - coverage);
+    // Far outside the glyphs, the field has fallen to nothing.
+    if (coverage <= 0.0 && texture(field, qt_TexCoord0).a < 1e-3) {
         fragColor = vec4(0.0, 0.0, 0.0, shade) * qt_Opacity;
         return;
     }
+    float d = distanceAt(qt_TexCoord0);
 
-    vec2 texel = 1.0 / effectSize;
-    float height = texture(bevel, qt_TexCoord0).a;
-    vec2 gradient = vec2(texture(bevel, qt_TexCoord0 + vec2(texel.x, 0.0)).a - texture(bevel, qt_TexCoord0 - vec2(texel.x, 0.0)).a,
-                         texture(bevel, qt_TexCoord0 + vec2(0.0, texel.y)).a - texture(bevel, qt_TexCoord0 - vec2(0.0, texel.y)).a);
-    // The blurred mask rises toward the middle of a stroke; its normal points out.
-    vec2 normal = length(gradient) > 1e-5 ? -normalize(gradient) : vec2(0.0);
-    float edge = 1.0 - clamp((height - 0.5) * 2.2, 0.0, 1.0);
-    float lens = edge * edge;
+    // The outline's normal, pointing out of the glyph, and how steep the glass
+    // is here: flat on top, and steepest at the outline. Across a stroke thinner
+    // than the bevel, the distance peaks at its spine, where the glass is flat.
+    vec2 h = vec2(1.0, 0.0);
+    vec2 grad = vec2(distanceAt(qt_TexCoord0 + h.xy / effectSize) - distanceAt(qt_TexCoord0 - h.xy / effectSize),
+                     distanceAt(qt_TexCoord0 + h.yx / effectSize) - distanceAt(qt_TexCoord0 - h.yx / effectSize)) * 0.5;
+    float along = length(grad);
+    vec2 normal = along > 1e-4 ? -grad / along : vec2(0.0);
+    float t = clamp(d / max(bevel, 1e-3), 0.0, 1.0);
+    float slope = (1.0 - t) * (1.0 - t) * min(along, 1.0);
 
-    // The rim shows the backdrop just beyond the stroke, with slight dispersion.
-    vec2 offset = normal * refraction * lens;
-    vec2 red = backdropAt(window + offset);
-    vec2 green = backdropAt(window + offset * 1.1);
-    vec2 blue = backdropAt(window + offset * 1.2);
-    vec3 frosted = vec3(texture(source, red).r, texture(source, green).g, texture(source, blue).b);
-    vec3 clean = vec3(texture(clear, red).r, texture(clear, green).g, texture(clear, blue).b);
-    vec3 color = mix(frosted, clean, clarity);
-
-    // Glass gathers light, a little more toward the top.
-    color = 1.0 - (1.0 - color) * (1.0 - lift * (0.75 + 0.5 * (1.0 - qt_TexCoord0.y)));
     vec2 light = normalize(vec2(-0.45, -0.89));
     float facing = dot(normal, light);
-    // The stroke's thickness darkens its inner rim away from the light.
-    color *= 1.0 - 0.14 * lens * max(-facing, 0.0);
-    // A thin bright rim all round, a broad glint on the lit edges, and a weaker one opposite.
-    float line = 1.0 - smoothstep(0.5, 0.58, height);
-    float glint = lens * pow(max(facing, 0.0), 2.0);
-    float back = lens * pow(max(-facing, 0.0), 3.0);
-    color += rim * (0.6 * line * (0.45 + 0.55 * abs(facing)) + 0.5 * glint + 0.22 * back);
+    float lit = max(facing, 0.0);
+    float away = max(-facing, 0.0);
 
-    fragColor = (vec4(color, 1.0) * coverage + vec4(0.0, 0.0, 0.0, shade)) * qt_Opacity;
+    // The body: the backdrop beneath, frosted, and bent at the rim to show what
+    // lies just beyond the glyph.
+    vec2 offset = normal * refraction * slope;
+    // Frost blurs less through the steep rim, so what it bends stays legible.
+    vec3 body = mix(backdrop(clear, window, offset), backdrop(source, window, offset), blur * (1.0 - 0.75 * slope));
+    // Glass gathers light, a little more toward the top.
+    body = 1.0 - (1.0 - body) * (1.0 - lift * (0.8 + 0.4 * (1.0 - qt_TexCoord0.y)));
+    // Seen through the steep rim, the glass is thicker and a little darker.
+    body *= 1.0 - 0.16 * slope;
+
+    // The specular rim: a stroke inside the outline, a hairline all round that
+    // widens where the outline faces the light, and less on the opposite side.
+    // No direction at the spine of a stroke thinner than the bevel: no glint there.
+    float glint = (lit * lit + 0.6 * pow(away, 2.5)) * smoothstep(0.25, 0.6, along);
+    float width = 0.8 * hairline + bevel * 0.6 * glint;
+    float specular = rim * (0.2 + 0.8 * glint) * (1.0 - smoothstep(0.0, width, max(d, 0.0))) * coverage;
+
+    // The dark outline: a stroke a device pixel and a half wide around the glyph,
+    // the coverage dilated by a disc, which fades out where the rim is bright.
+    // The distance above runs short in the crooks of joins; a dilation cannot.
+    float darken = 0.0;
+    if (outline > 0.0 && coverage < 1.0) {
+        float dilated = coverage;
+        vec2 reachOut = vec2(1.5 * hairline) / effectSize;
+        for (int i = 0; i < 12; ++i) {
+            float angle = float(i) * 0.52359878;
+            vec2 toward = vec2(cos(angle), sin(angle)) * reachOut;
+            dilated = max(dilated, max(texture(mask, qt_TexCoord0 + toward).a, texture(mask, qt_TexCoord0 + 0.5 * toward).a));
+        }
+        darken = outline * dilated * (1.0 - coverage) * (1.0 - smoothstep(0.15, 0.6, glint));
+    }
+
+    // Composite as premultiplied colour over the scene: the result on screen is
+    // color + scene * (1 - alpha). Shadow and body are ordinary layers.
+    vec3 color = vec3(0.0);
+    float alpha = shade;
+    color = body * coverage + color * (1.0 - coverage);
+    alpha = coverage + alpha * (1.0 - coverage);
+    // plusDarker: result = max(0, scene - darken). Subtracting takes a known
+    // scene: the clear backdrop here stands for it. Eating a share of the scene
+    // and adding back the estimate subtracts exactly where the estimate holds,
+    // and never brightens where it does not.
+    if (darken > 0.0) {
+        vec3 scene = texture(clear, backdropAt(window)).rgb;
+        float take = clamp(darken / max(dot(scene, vec3(0.2126, 0.7152, 0.0722)), 1e-3), 0.0, 1.0) * (1.0 - alpha);
+        color = max(color + take * scene - darken, 0.0);
+        alpha += take;
+    }
+    // plusLighter: result = min(1, scene + specular). Colour without coverage adds.
+    color += vec3(specular);
+
+    fragColor = vec4(color, alpha) * qt_Opacity;
 }

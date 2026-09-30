@@ -141,7 +141,7 @@ def install(build):
     for source, _ in sources:
         if not source.exists():
             raise RuntimeError(f"Build first; missing {source}")
-    for shader in ("horizon.frag.qsb", "glass.frag.qsb", "glass-text.frag.qsb"):
+    for shader in ("horizon.frag.qsb", "glass.frag.qsb", "glass-text.frag.qsb", "glass-field.frag.qsb"):
         if not (build / "shell/contents/lockscreen" / shader).is_file():
             raise RuntimeError("The greeter's compiled shaders are missing; build horizon-shell first")
     if PLUGIN.exists() and loaded():
