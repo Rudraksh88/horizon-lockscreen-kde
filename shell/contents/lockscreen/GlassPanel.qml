@@ -5,7 +5,7 @@ import QtQuick
 Item {
     id: pane
     // A window-sized texture of what lies behind the greeter, usually blurred.
-    required property Item backdrop
+    required property Backdrop backdrop
     property real radius: height / 2
     property real bevel: Math.min(radius, 16)
     property real refraction: 8
@@ -20,6 +20,7 @@ Item {
         anchors { fill: parent; margins: -pane.shadowMargin }
         visible: pane.glass
         readonly property Item source: pane.backdrop
+        readonly property real shift: pane.backdrop.shift
         readonly property vector2d effectSize: Qt.vector2d(width, height)
         readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)
         readonly property real margin: pane.shadowMargin

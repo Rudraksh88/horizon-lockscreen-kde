@@ -173,6 +173,18 @@ with tempfile.TemporaryDirectory(prefix="horizon-native-") as directory:
             assert max(abs(a - b) for a, b in zip(actual, expected)) <= 3, f"Wallpaper at {point} is {actual}, expected {expected}"
         wait_for(lambda: property_value("phase") == "unlocking" and property_value("snapshotCount") == "2", timeout=5)
         assert bus("/HorizonLock", "org.kde.HorizonLock.saveSnapshot", ARTIFACTS / "unlock-snapshot.png", 0).stdout.strip() == "true"
+        # The unlock wipe rises too: the desktop appears at the bottom first.
+        def near(actual, expected):
+            return max(abs(a - b) for a, b in zip(actual, expected)) <= 12
+        orange, teal = (0xe0, 0x78, 0x2a), (0x1f, 0x8a, 0x8a)
+        rising = False
+        while property_value("phase") == "unlocking":
+            capture("unlocking")
+            frame = Image.open(ARTIFACTS / "unlocking.png").convert("RGB")
+            top_wallpaper, bottom_wallpaper = near(frame.getpixel((640, 40)), orange), near(frame.getpixel((640, 760)), teal)
+            assert top_wallpaper or not bottom_wallpaper, "The unlock wipe revealed the desktop from the top"
+            rising |= top_wallpaper and not bottom_wallpaper
+        assert rising, "No unlock frame showed the desktop rising from the bottom"
         wait_for(lambda: property_value("phase") == "idle", timeout=5)
         capture("restored")
         capture("restored-second", 1)

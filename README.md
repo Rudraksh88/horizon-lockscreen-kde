@@ -137,8 +137,14 @@ lock straight after a change may not show it yet.
 ## Motion and authentication
 
 - Lock: up to 950 ms, 94% end scale on black, blur, dimming, and a curved
-  horizon wipe that reveals the lock screen.
-- Unlock: nominally 750 ms, beginning only after KDE's `unlocked` signal.
+  horizon wipe that rises to reveal the lock screen.
+- Unlock: nominally 750 ms, beginning only after KDE's `unlocked` signal. The
+  wipe rises again, revealing the desktop from the bottom, so every movement
+  runs upward.
+- Parallax: behind the wipe the lock screen drifts up into place when locking,
+  settling over 2.2 s with a decaying curve that the greeter finishes while its
+  clock rises in, and on out of view when unlocking; the desktop drifts up as it
+  recedes and rises into place as it returns.
 - KDE's animation speed affects the duration; lock entry is capped at 950 ms.
 - A frozen pre-lock desktop image can remain visible during that entry fade
   while KDE is already locking input. Locking is not delayed for animation.

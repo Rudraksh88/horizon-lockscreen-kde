@@ -18,8 +18,17 @@ layout(std140, binding = 0) uniform buf {
     float rim;
     float shadow;
     float flipY;
+    float shift;
 };
 layout(binding = 1) uniform sampler2D source;
+
+// Where a window position finds the backdrop while the wallpaper on screen is
+// drifted by `shift`, as KWin's Horizon effect draws it.
+vec2 backdropAt(vec2 window) {
+    vec2 at = window / windowSize;
+    float zoom = 1.0 - 2.0 * abs(shift);
+    return vec2(0.5 + (at.x - 0.5) * zoom, 0.5 + (at.y - 0.5) * zoom - shift);
+}
 
 float roundedBox(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
@@ -54,9 +63,9 @@ void main() {
 
     // The curved rim shows the backdrop just beyond the pane, with slight dispersion.
     vec2 offset = normal * refraction * lens;
-    vec3 color = vec3(texture(source, (window + offset * 1.00) / windowSize).r,
-                      texture(source, (window + offset * 1.08) / windowSize).g,
-                      texture(source, (window + offset * 1.16) / windowSize).b);
+    vec3 color = vec3(texture(source, backdropAt(window + offset * 1.00)).r,
+                      texture(source, backdropAt(window + offset * 1.08)).g,
+                      texture(source, backdropAt(window + offset * 1.16)).b);
     color = mix(color, vec3(1.0), frost);
 
     // Light from above: a bright lit rim, a weaker one opposite, and a soft sheen.

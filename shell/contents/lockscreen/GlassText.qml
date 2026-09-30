@@ -6,7 +6,7 @@ import QtQuick.Effects
 Item {
     id: glass
     // Window-sized textures of what lies behind the greeter, blurred and not.
-    required property Item backdrop
+    required property Backdrop backdrop
     required property Item clearBackdrop
     property alias text: glyphs.text
     property alias font: glyphs.font
@@ -55,6 +55,7 @@ Item {
         height: glyphs.height
         visible: glass.effects
         readonly property Item source: glass.backdrop
+        readonly property real shift: glass.backdrop.shift
         readonly property Item clear: glass.clearBackdrop
         readonly property Item mask: glyphs
         readonly property Item bevel: bevelLayer

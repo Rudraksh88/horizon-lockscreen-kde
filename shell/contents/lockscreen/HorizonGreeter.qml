@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -8,8 +9,10 @@ Item {
     required property var authentication
     property string userName: ""
     property string userImage: ""
-    // KDE's lock screen wallpaper, which the greeter shows behind this item.
+    // KDE's lock screen wallpaper, which the greeter shows behind this item,
+    // and a copy of its image while it loads.
     property Item wallpaper: null
+    property Item wallpaperCover: null
     property bool capsLocked: false
     property int failureDelay: 1800
     property string message: ""
@@ -17,6 +20,18 @@ Item {
     property bool confirmUnlock: false
     property bool secretPrompt: true
     property real foregroundOpacity: 0
+    // How far below its place the foreground is. It rises in, and rises on out.
+    property real foregroundShift: 16
+    // Whether the greeter's first frame is on screen. The entrance starts then
+    // at the earliest.
+    property bool shown: true
+    // The wallpaper's parallax drift, in screen heights: a cubic ease-out from
+    // 0.04 over the first 2.2 s of the lock. KWin's Horizon effect draws the
+    // same curve behind its wipe and records when the lock started, so the
+    // greeter carries it on in step (s_driftStart, s_driftSettle). Without that
+    // record, it settles from when the greeter appears.
+    property real wallpaperDrift: 0.04
+    property real driftOrigin: 0
     property date now: new Date()
     readonly property bool exiting: exitAnimation.running
     readonly property alias passwordField: password
@@ -28,6 +43,23 @@ Item {
     readonly property string textFont: Qt.fontFamilies().includes("SF Pro Text") ? "SF Pro Text" : "Inter"
     signal unlockReady()
 
+    function driftAt(time: real): real {
+        const rest = 1 - Math.min(1, Math.max(0, (time - driftOrigin) / 2200));
+        return 0.04 * rest * rest * rest;
+    }
+    // The foreground rises in 0.4 s into the lock, under the compositor's
+    // overlay, which then fades over to it while the wallpaper still settles.
+    function beginEntrance(): void {
+        if (driftOrigin === 0) driftOrigin = Date.now();
+        if (enterAnimation.running || entranceDelay.running || foregroundOpacity > 0) return;
+        const wait = driftOrigin + 400 - Date.now();
+        if (wait > 0) {
+            entranceDelay.interval = wait;
+            entranceDelay.start();
+        } else {
+            enterAnimation.start();
+        }
+    }
     function clearSecret(): void { PasswordSync.password = ""; }
     function focusPassword(): void { password.forceActiveFocus(); }
     function beginExit(): void {
@@ -61,13 +93,14 @@ Item {
         width: root.width
         height: root.height
         visible: false
-        sourceItem: root.glass ? (root.wallpaper ?? horizon) : null
+        sourceItem: root.glass ? (root.wallpaperCover ?? root.wallpaper ?? horizon) : null
         hideSource: false
         // Glass blurs or bends it, so half resolution is plenty.
         textureSize: Qt.size(Math.ceil(root.width / 2), Math.ceil(root.height / 2))
     }
-    MultiEffect {
+    Backdrop {
         id: backdrop
+        shift: root.wallpaperDrift
         width: root.width
         height: root.height
         visible: false
@@ -86,7 +119,7 @@ Item {
         opacity: root.foregroundOpacity
         // Rise into place, and clear the compositor's on-screen keyboard when shown.
         transform: Translate {
-            y: (1 - root.foregroundOpacity) * 16
+            y: root.foregroundShift
                - (InputMethod.visible ? Math.max(0, login.y + login.height + 16 - InputMethod.keyboardRectangle.y) : 0)
         }
 
@@ -276,17 +309,43 @@ Item {
         interval: root.failureDelay
         onTriggered: { root.authentication.startAuthenticating(); root.focusPassword(); }
     }
-    NumberAnimation { id: enterAnimation; target: root; property: "foregroundOpacity"; from: 0; to: 1; duration: 700; easing.type: Easing.OutCubic }
+    ParallelAnimation {
+        id: enterAnimation
+        NumberAnimation { target: root; property: "foregroundOpacity"; from: 0; to: 1; duration: 700; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "foregroundShift"; from: 16; to: 0; duration: 700; easing.type: Easing.OutCubic }
+    }
+    Timer { id: entranceDelay; onTriggered: enterAnimation.start() }
+    FrameAnimation {
+        running: root.driftOrigin > 0 && root.wallpaperDrift > 0
+        onTriggered: root.wallpaperDrift = root.driftAt(Date.now())
+    }
+    // Read only: Settings writes back only declared properties, and this has none.
+    Settings {
+        id: transition
+        location: StandardPaths.writableLocation(StandardPaths.RuntimeLocation) + "/horizon-lock.conf"
+        category: "Transition"
+    }
     SequentialAnimation {
         id: exitAnimation
-        NumberAnimation { target: root; property: "foregroundOpacity"; to: 0; duration: 180; easing.type: Easing.InCubic }
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "foregroundOpacity"; to: 0; duration: 180; easing.type: Easing.InCubic }
+            // Upward, like the unlock wipe that follows.
+            NumberAnimation { target: root; property: "foregroundShift"; to: -16; duration: 180; easing.type: Easing.InCubic }
+        }
         ScriptAction { script: root.unlockReady() }
     }
+    onShownChanged: if (shown) beginEntrance()
     Component.onCompleted: {
+        // A lock that the effect started within the last few seconds.
+        const started = Number(transition.value("started", 0));
+        if (started > 0 && Math.abs(Date.now() - started) < 5000) {
+            root.driftOrigin = started;
+            root.wallpaperDrift = root.driftAt(Date.now());
+        }
         root.clearSecret();
         root.authentication.startAuthenticating();
         root.focusPassword();
-        enterAnimation.start();
+        if (shown) beginEntrance();
     }
     Component.onDestruction: root.clearSecret()
 }

@@ -34,9 +34,21 @@ state. The effect captures the current visible scene once, in sRGB, into one
 GPU texture per output. It does not delay input locking. It animates those
 frozen images over the real greeter, using separable blur, scale, dimming, and
 the horizon mask. Behind them it draws the lock screen wallpaper, or the
-horizon when it has none. During the final portion, the compositor overlay
+horizon when it has none. During the final 40%, the compositor overlay
 fades out to expose the greeter, which shows the same wallpaper, and its
-foreground controls.
+foreground controls. The fade waits until a lock screen window covers the
+output, for at most three seconds more: before then KWin shows nothing behind
+the overlay. The greeter's first frame is already complete. KDE's wallpaper
+item loads its image asynchronously and fades it in over about a second, so
+the shell draws the same image beneath it, loaded synchronously, until then.
+
+The wallpaper's parallax drift settles over the first 2.2 s of a lock, longer
+than the overlay lasts, so the greeter finishes it. Both draw the same curve of
+time since the lock started: the effect records that time in
+`$XDG_RUNTIME_DIR/horizon-lock.conf` before KDE starts the greeter, which reads
+it, and so the two wallpapers agree while the overlay fades between them however
+long the greeter takes to start. Without a recent record, the greeter settles
+the drift from when it appears.
 
 The capture paints each output through a temporary `SceneView`, as KWin's
 screen transform effect does when it captures the old screen. That runs the

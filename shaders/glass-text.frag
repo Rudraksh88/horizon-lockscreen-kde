@@ -16,11 +16,20 @@ layout(std140, binding = 0) uniform buf {
     float rim;
     float shadow;
     float flipY;
+    float shift;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D clear;
 layout(binding = 3) uniform sampler2D mask;
 layout(binding = 4) uniform sampler2D bevel;
+
+// Where a window position finds the backdrop while the wallpaper on screen is
+// drifted by `shift`, as KWin's Horizon effect draws it.
+vec2 backdropAt(vec2 window) {
+    vec2 at = window / windowSize;
+    float zoom = 1.0 - 2.0 * abs(shift);
+    return vec2(0.5 + (at.x - 0.5) * zoom, 0.5 + (at.y - 0.5) * zoom - shift);
+}
 
 void main() {
     float dpr = 1.0 / max(abs(dFdx(qt_TexCoord0.x)) * effectSize.x, 1e-4);
@@ -46,9 +55,9 @@ void main() {
 
     // The rim shows the backdrop just beyond the stroke, with slight dispersion.
     vec2 offset = normal * refraction * lens;
-    vec2 red = (window + offset) / windowSize;
-    vec2 green = (window + offset * 1.1) / windowSize;
-    vec2 blue = (window + offset * 1.2) / windowSize;
+    vec2 red = backdropAt(window + offset);
+    vec2 green = backdropAt(window + offset * 1.1);
+    vec2 blue = backdropAt(window + offset * 1.2);
     vec3 frosted = vec3(texture(source, red).r, texture(source, green).g, texture(source, blue).b);
     vec3 clean = vec3(texture(clear, red).r, texture(clear, green).g, texture(clear, blue).b);
     vec3 color = mix(frosted, clean, clarity);

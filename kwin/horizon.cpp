@@ -24,6 +24,7 @@
 #include <QLoggingCategory>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QVector4D>
@@ -112,6 +113,33 @@ static void selectGreeterShell(bool horizon)
         environment.insert(QStringLiteral("PLASMA_DEFAULT_SHELL"), QStringLiteral("org.rtx.horizon"));
     }
     ScreenLocker::KSldApp::self()->setGreeterEnvironment(environment);
+}
+
+// Whether the lock screen greeter covers an output, and so can take over from
+// the overlay: until it does, KWin shows nothing behind the overlay.
+static bool greeterCovers(LogicalOutput *output)
+{
+    const auto windows = effects->stackingOrder();
+    return std::any_of(windows.cbegin(), windows.cend(), [output](EffectWindow *window) {
+        return window->isLockScreen() && window->isVisible() && !window->isDeleted()
+            && window->frameGeometry().intersects(output->geometryF());
+    });
+}
+
+// A greeter that is slow to appear keeps the overlay this much longer.
+static constexpr qint64 s_greeterWait = 3000;
+
+// Parallax, in screen heights: the lock screen drifts up into place behind the
+// wipe, settling over the first 2.2 s of a lock with a cubic ease-out. The
+// greeter draws the same curve from the lock's start time, which this effect
+// records (HorizonGreeter.qml, wallpaperDrift), so the two wallpapers agree
+// while the overlay fades between them and the greeter finishes the settle.
+static constexpr float s_driftStart = 0.04f;
+static constexpr float s_driftSettle = 2200; // ms
+
+static QString transitionRecordPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + QStringLiteral("/horizon-lock.conf");
 }
 
 static QString lockConfigPath()
@@ -411,6 +439,11 @@ void HorizonEffect::start(Phase phase, int duration)
     m_phase = phase;
     m_duration = duration;
     m_clock.restart();
+    if (phase == Phase::Locking) {
+        // For the greeter, which settles the wallpaper's drift in step.
+        QSettings record(transitionRecordPath(), QSettings::IniFormat);
+        record.setValue(QStringLiteral("Transition/started"), QDateTime::currentMSecsSinceEpoch());
+    }
     m_deadline.start(duration);
     effects->addRepaintFull();
     qCInfo(horizonLog) << "Transition" << this->phase() << "outputs" << m_frames.size();
@@ -454,6 +487,15 @@ bool HorizonEffect::preview()
     beginLock();
     m_preview = m_phase == Phase::Locking;
     return m_preview;
+}
+
+bool HorizonEffect::previewEntry()
+{
+    if (qEnvironmentVariableIntValue("HORIZON_LOCK_TEST_MODE") != 1
+        || !sessionUnlocked()
+        || m_phase != Phase::Idle) return false;
+    beginLock();
+    return m_phase == Phase::Locking;
 }
 
 void HorizonEffect::cancelPreview() { if (m_preview) stop(); }
@@ -500,12 +542,24 @@ void HorizonEffect::stop()
     m_deadline.stop();
     m_phase = Phase::Idle;
     m_preview = false;
+    m_greeterShown.clear();
     clearFrames();
     effects->addRepaintFull();
 }
 
 void HorizonEffect::finish()
 {
+    if (m_phase == Phase::Locking && !m_preview) {
+        // Finish once the greeter has taken over every output.
+        qint64 end = 0;
+        for (const auto &[output, frame] : m_frames) {
+            end = std::max(end, fadeStart(output) + fadeLength());
+        }
+        if (const qint64 now = m_clock.elapsed(); now < end) {
+            m_deadline.start(int(std::min<qint64>(end - now, 50)) + 1);
+            return;
+        }
+    }
     ++m_completed;
     if (m_preview && m_phase == Phase::Locking) {
         clearFrames();
@@ -523,6 +577,39 @@ float HorizonEffect::progress() const
     const float t = std::clamp(float(m_clock.elapsed()) / std::max(1, m_duration), 0.0f, 1.0f);
     const float eased = t < 0.5f ? 4 * t * t * t : 1 - std::pow(-2 * t + 2, 3) / 2;
     return m_phase == Phase::Unlocking ? 1 - eased : eased;
+}
+
+// The overlay fades into the greeter over the last 40% of the lock transition,
+// the part in which the wipe's progress rises from 0.72 to 1.
+qint64 HorizonEffect::fadeLength() const { return std::max<qint64>(1, m_duration * 0.412); }
+
+qint64 HorizonEffect::fadeStart(LogicalOutput *output) const
+{
+    const auto shown = m_greeterShown.find(output);
+    if (shown == m_greeterShown.end()) return m_duration + s_greeterWait;
+    return std::max<qint64>(shown->second, m_duration - fadeLength());
+}
+
+float HorizonEffect::entryOverlayOpacity(LogicalOutput *output)
+{
+    const qint64 now = m_clock.elapsed();
+    if (!m_greeterShown.contains(output) && greeterCovers(output)) {
+        m_greeterShown.emplace(output, now);
+    }
+    const float t = std::clamp(float(now - fadeStart(output)) / fadeLength(), 0.0f, 1.0f);
+    return 1 - t * t * (3 - 2 * t);
+}
+
+float HorizonEffect::wallpaperShift() const
+{
+    if (m_phase == Phase::Unlocking) {
+        // On up and out of view as the desktop rises.
+        const float sweep = 1 - progress();
+        return -s_driftStart * sweep * sweep;
+    }
+    if (m_phase != Phase::Locking) return 0;
+    const float rest = 1 - std::clamp(m_clock.elapsed() / s_driftSettle, 0.0f, 1.0f);
+    return s_driftStart * rest * rest * rest;
 }
 
 void HorizonEffect::prePaintScreen(ScreenPrePaintData &data)
@@ -618,9 +705,10 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
     m_compositeShader->setUniform("wallpaperEnabled", wallpaper ? 1.0f : 0.0f);
     m_compositeShader->setUniform("wallpaperRect", wallpaperRect);
     m_compositeShader->setUniform("progress", p);
+    m_compositeShader->setUniform("unlocking", m_phase == Phase::Unlocking ? 1.0f : 0.0f);
     m_compositeShader->setUniform("aspect", float(geometry.width() / geometry.height()));
-    const float overlayOpacity = m_phase == Phase::Locking && !m_preview
-        ? 1 - std::clamp((p - 0.72f) / 0.28f, 0.0f, 1.0f) : 1;
+    const float overlayOpacity = m_phase == Phase::Locking && !m_preview ? entryOverlayOpacity(output) : 1;
+    m_compositeShader->setUniform("wallpaperShift", wallpaperShift());
     m_compositeShader->setUniform("overlayOpacity", overlayOpacity);
     m_compositeShader->setColorspaceUniforms(ColorDescription::sRGB, target.colorDescription(), RenderingIntent::Perceptual);
     glEnable(GL_BLEND);

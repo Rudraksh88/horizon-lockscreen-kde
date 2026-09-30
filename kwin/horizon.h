@@ -47,6 +47,8 @@ public:
 public Q_SLOTS:
     // This exercises rendering only, and is available only in an explicit test process.
     bool preview();
+    // The lock entry alone, as a real lock runs it, fading into what is on screen.
+    bool previewEntry();
     void cancelPreview();
     bool captureNextFrame(const QString &path);
     bool captureOutputFrame(const QString &path, int index);
@@ -84,11 +86,17 @@ private:
     void stop();
     void blur(Frame &frame, float progress);
     float progress() const;
+    qint64 fadeStart(LogicalOutput *output) const;
+    qint64 fadeLength() const;
+    float entryOverlayOpacity(LogicalOutput *output);
+    float wallpaperShift() const;
     void reportError(const QString &message);
     WallpaperSource currentWallpaper() const;
     void reloadWallpaper();
     void wallpaperDecoded();
     std::map<LogicalOutput *, std::unique_ptr<Frame>> m_frames;
+    // When, in m_clock time, the lock screen greeter first covered each output.
+    std::map<LogicalOutput *, qint64> m_greeterShown;
     std::unique_ptr<GLShader> m_blurShader;
     std::unique_ptr<GLShader> m_compositeShader;
     std::unique_ptr<GLTexture> m_wallpaper;
