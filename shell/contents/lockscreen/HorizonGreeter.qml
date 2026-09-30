@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+pragma ComponentBehavior: Bound
 import QtCore
 import QtQuick
 import QtQuick.Controls
@@ -192,6 +193,13 @@ Item {
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Math.round(Math.max(72, root.height * 0.11)) }
             width: Math.min(320, root.width - 40)
             spacing: 12
+            // The name and the field: where the vibrant set judges the backdrop,
+            // so that all of it is light or all of it dark.
+            readonly property rect vibrantArea: {
+                const left = Math.min(nameLabel.x, field.x);
+                const right = Math.max(nameLabel.x + nameLabel.width, field.x + field.width);
+                return Qt.rect(left, nameLabel.y, right - left, field.y + field.height - nameLabel.y);
+            }
 
             GlassPanel {
                 id: avatar
@@ -236,11 +244,22 @@ Item {
                 }
             }
             Text {
+                id: nameLabel
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.userName || qsTr("Welcome back")
                 color: "white"
                 font { family: root.textFont; pixelSize: 15; weight: Font.DemiBold }
                 textFormat: Text.PlainText
+                // Vibrant, light or dark with the field's contents.
+                layer.enabled: root.glass
+                layer.smooth: true
+                layer.effect: Vibrancy {
+                    scene: backdrop
+                    lift: 0.9
+                    darken: 0.65
+                    probe: Qt.rect(login.vibrantArea.x - nameLabel.x, login.vibrantArea.y - nameLabel.y,
+                                   login.vibrantArea.width, login.vibrantArea.height)
+                }
             }
             // The password field: the Stacks grid's search field (svelte-dock
             // stacks/ui/HeaderActions.qml), its glass capsule, type and
@@ -251,79 +270,107 @@ Item {
                 width: 232
                 height: 38
                 backdrop: backdrop
-                TextField {
-                    id: password
-                    objectName: "passwordField"
-                    anchors { left: parent.left; right: submitButton.left; top: parent.top; bottom: parent.bottom; leftMargin: 16; rightMargin: 2 }
-                    leftPadding: 0
-                    rightPadding: 0
-                    topPadding: 0
-                    bottomPadding: 0
-                    verticalAlignment: TextInput.AlignVCenter
-                    enabled: !root.submitting && !cooldown.running && !root.confirmUnlock
-                    text: PasswordSync.password
-                    placeholderText: root.confirmUnlock ? qsTr("Ready to unlock") : root.secretPrompt ? qsTr("Enter Password") : root.authentication.prompt
-                    echoMode: root.secretPrompt ? TextInput.Password : TextInput.Normal
-                    passwordCharacter: "●"
-                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | (root.secretPrompt ? Qt.ImhHiddenText : 0)
-                    color: Qt.rgba(1, 1, 1, 0.92)
-                    placeholderTextColor: Qt.rgba(1, 1, 1, 0.45)
-                    // The grid's selection fill, as the user's dock sets it.
-                    selectionColor: "#067ce2"
-                    selectedTextColor: "white"
-                    background: Item {}
-                    font {
-                        family: root.fieldFont
-                        pixelSize: root.secretPrompt && text.length > 0 ? 12 : 14
-                        weight: 550
-                        variableAxes: ({ "wght": 550 })
-                        features: ({ "cv03": 1, "cv04": 1, "ss04": 1 })
-                        letterSpacing: root.secretPrompt && text.length > 0 ? 2 : -0.1
+                // The field's contents, vibrant together, each at its own opacity,
+                // and light or dark with the name.
+                Item {
+                    anchors.fill: parent
+                    layer.enabled: root.glass
+                    layer.smooth: true
+                    layer.effect: Vibrancy {
+                        scene: backdrop
+                        lift: 1
+                        darken: 0.7
+                        probe: Qt.rect(login.vibrantArea.x - field.x, login.vibrantArea.y - field.y,
+                                       login.vibrantArea.width, login.vibrantArea.height)
                     }
-                    renderType: Text.NativeRendering
-                    selectByMouse: true
-                    Accessible.name: root.secretPrompt ? qsTr("Password") : qsTr("Authentication response")
-                    onAccepted: root.submit()
-                    onTextEdited: PasswordSync.password = text
-                    onActiveFocusChanged: if (activeFocus) root.startAuthentication()
-                    Keys.onPressed: event => { root.startAuthentication(); event.accepted = false; }
-                    Keys.onEscapePressed: root.clearSecret()
-                }
-                // Unlock: appears with something to send, as the search field's
-                // clear button does with text, and turns while it is checked.
-                AbstractButton {
-                    id: submitButton
-                    objectName: "submitButton"
-                    readonly property bool wanted: password.length > 0 || root.confirmUnlock || root.submitting || activeFocus
-                    anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
-                    width: 30
-                    height: parent.height
-                    enabled: !root.submitting && !cooldown.running
-                    focusPolicy: Qt.TabFocus
-                    opacity: wanted ? 1 : 0
-                    visible: wanted || opacity > 0
-                    Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
-                    Accessible.name: qsTr("Unlock")
-                    background: null
-                    contentItem: Item {
-                        FieldGlyph {
-                            anchors.centerIn: parent
-                            width: 22
-                            height: 22
-                            visible: !root.submitting
-                            scale: submitButton.pressed ? 0.88 : 1
-                            color: submitButton.hovered || submitButton.activeFocus ? Qt.rgba(1, 1, 1, 0.9) : Qt.rgba(1, 1, 1, 0.7)
-                            Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                    TextField {
+                        id: password
+                        objectName: "passwordField"
+                        anchors { left: parent.left; right: submitButton.left; top: parent.top; bottom: parent.bottom; leftMargin: 16; rightMargin: 2 }
+                        leftPadding: 0
+                        rightPadding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        verticalAlignment: TextInput.AlignVCenter
+                        enabled: !root.submitting && !cooldown.running && !root.confirmUnlock
+                        text: PasswordSync.password
+                        // Drawn beside the field, as the search field draws its own.
+                        readonly property string placeholder: root.confirmUnlock ? qsTr("Ready to unlock") : root.secretPrompt ? qsTr("Enter Password") : root.authentication.prompt
+                        Accessible.description: placeholder
+                        echoMode: root.secretPrompt ? TextInput.Password : TextInput.Normal
+                        passwordCharacter: "●"
+                        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | (root.secretPrompt ? Qt.ImhHiddenText : 0)
+                        color: Qt.rgba(1, 1, 1, 0.92)
+                        // A faint band under full-strength text: vibrancy takes the
+                        // selection's colour, but keeps it apart from the text.
+                        selectionColor: Qt.rgba(1, 1, 1, 0.25)
+                        selectedTextColor: "white"
+                        background: Item {}
+                        font {
+                            family: root.fieldFont
+                            pixelSize: root.secretPrompt && text.length > 0 ? 12 : 14
+                            weight: 550
+                            variableAxes: ({ "wght": 550 })
+                            features: ({ "cv03": 1, "cv04": 1, "ss04": 1 })
+                            letterSpacing: root.secretPrompt && text.length > 0 ? 2 : -0.1
                         }
-                        Spinner {
-                            anchors.centerIn: parent
-                            size: 16
-                            visible: root.submitting
-                            color: Qt.rgba(1, 1, 1, 0.75)
-                        }
+                        renderType: Text.NativeRendering
+                        selectByMouse: true
+                        Accessible.name: root.secretPrompt ? qsTr("Password") : qsTr("Authentication response")
+                        onAccepted: root.submit()
+                        onTextEdited: PasswordSync.password = text
+                        onActiveFocusChanged: if (activeFocus) root.startAuthentication()
+                        Keys.onPressed: event => { root.startAuthentication(); event.accepted = false; }
+                        Keys.onEscapePressed: root.clearSecret()
                     }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    onClicked: root.submit()
+                    // The placeholder, as the search field draws its own.
+                    Text {
+                        anchors.fill: password
+                        verticalAlignment: Text.AlignVCenter
+                        visible: !password.length && !password.preeditText
+                        text: password.placeholder
+                        elide: Text.ElideRight
+                        color: Qt.rgba(1, 1, 1, 0.45)
+                        font { family: root.fieldFont; pixelSize: 14; weight: 550; variableAxes: ({ "wght": 550 }); features: ({ "cv03": 1, "cv04": 1, "ss04": 1 }); letterSpacing: -0.1 }
+                        renderType: Text.NativeRendering
+                        textFormat: Text.PlainText
+                    }
+                    // Unlock: appears with something to send, as the search field's
+                    // clear button does with text, and turns while it is checked.
+                    AbstractButton {
+                        id: submitButton
+                        objectName: "submitButton"
+                        readonly property bool wanted: password.length > 0 || root.confirmUnlock || root.submitting || activeFocus
+                        anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
+                        width: 30
+                        height: parent.height
+                        enabled: !root.submitting && !cooldown.running
+                        focusPolicy: Qt.TabFocus
+                        opacity: wanted ? 1 : 0
+                        visible: wanted || opacity > 0
+                        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+                        Accessible.name: qsTr("Unlock")
+                        background: null
+                        contentItem: Item {
+                            FieldGlyph {
+                                anchors.centerIn: parent
+                                width: 22
+                                height: 22
+                                visible: !root.submitting
+                                scale: submitButton.pressed ? 0.88 : 1
+                                color: submitButton.hovered || submitButton.activeFocus ? Qt.rgba(1, 1, 1, 0.9) : Qt.rgba(1, 1, 1, 0.7)
+                                Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            }
+                            Spinner {
+                                anchors.centerIn: parent
+                                size: 16
+                                visible: root.submitting
+                                color: Qt.rgba(1, 1, 1, 0.75)
+                            }
+                        }
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        onClicked: root.submit()
+                    }
                 }
             }
             Text {

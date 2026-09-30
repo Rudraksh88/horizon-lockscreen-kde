@@ -47,5 +47,7 @@ add_custom_target(horizon-shell ALL
         "${CMAKE_SOURCE_DIR}/shaders/glass-capsule.frag"
     COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/vibrant-pill.frag.qsb"
         "${CMAKE_SOURCE_DIR}/shaders/vibrant-pill.frag"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/vibrant-text.frag.qsb"
+        "${CMAKE_SOURCE_DIR}/shaders/vibrant-text.frag"
     VERBATIM
 )

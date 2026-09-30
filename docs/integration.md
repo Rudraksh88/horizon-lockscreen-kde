@@ -11,6 +11,8 @@
 - `shaders/glass-capsule.frag`, `shaders/vibrant-pill.frag`: the password field
   and the footer buttons' hover, ported from the Surfboard dock's Stacks grid
   (its search field's glass capsule and its vibrant highlight).
+- `shaders/vibrant-text.frag`: vibrancy for the user name, the placeholder and
+  the field's glyphs, lighter or darker with the wallpaper behind them.
 - `qml/`, `src/`: standalone synthetic-desktop motion preview.
 - `scripts/manage.py`: user-local installation, activation, and restoration.
 
