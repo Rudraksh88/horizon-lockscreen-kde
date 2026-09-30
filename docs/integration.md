@@ -5,8 +5,9 @@
 - `kwin/`: native OpenGL compositor effect, private KWin 6.7 API.
 - `shell/`: separate Plasma/Shell package with KDE's authentication context.
 - `shaders/horizon-background.frag`: QML background when there is no wallpaper.
-- `shaders/glass.frag`, `shaders/glass-text.frag`, `shaders/glass-field.frag`:
-  the greeter's liquid glass panes and clock, compiled with Qt ShaderTools.
+- `shaders/glass.frag`, `shaders/glass-text.frag`, `shaders/glass-field.frag`,
+  `shaders/glass-shadow.frag`: the greeter's liquid glass panes and clock,
+  compiled with Qt ShaderTools.
 - `qml/`, `src/`: standalone synthetic-desktop motion preview.
 - `scripts/manage.py`: user-local installation, activation, and restoration.
 

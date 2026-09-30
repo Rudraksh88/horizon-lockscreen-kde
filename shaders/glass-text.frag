@@ -24,7 +24,6 @@ layout(std140, binding = 0) uniform buf {
     float lift;
     float rim;
     float outline;
-    float shadow;
     float flipY;
     float shift;
 };
@@ -108,11 +107,9 @@ void main() {
     if (flipY > 0.5) window.y = windowSize.y - window.y;
 
     float coverage = texture(mask, qt_TexCoord0).a;
-    // A tight shadow under the strokes keeps them legible on bright wallpapers.
-    float shade = shadow * texture(field, qt_TexCoord0 - vec2(0.0, sigma) / effectSize).a * (1.0 - coverage);
     // Far outside the glyphs, the field has fallen to nothing.
     if (coverage <= 0.0 && texture(field, qt_TexCoord0).a < 1e-3) {
-        fragColor = vec4(0.0, 0.0, 0.0, shade) * qt_Opacity;
+        fragColor = vec4(0.0);
         return;
     }
     float d = distanceAt(qt_TexCoord0);
@@ -176,11 +173,9 @@ void main() {
     }
 
     // Composite as premultiplied colour over the scene: the result on screen is
-    // color + scene * (1 - alpha). Shadow and body are ordinary layers.
-    vec3 color = vec3(0.0);
-    float alpha = shade;
-    color = body * coverage + color * (1.0 - coverage);
-    alpha = coverage + alpha * (1.0 - coverage);
+    // color + scene * (1 - alpha). The body is an ordinary layer.
+    vec3 color = body * coverage;
+    float alpha = coverage;
     // plusDarker: result = max(0, scene - darken). Subtracting takes a known
     // scene: the clear backdrop here stands for it. Eating a share of the scene
     // and adding back the estimate subtracts exactly where the estimate holds,

@@ -22,7 +22,11 @@ Item {
     // The specular rim's strength, and the dark outline's.
     property real rim: 0.5
     property real outline: 0.13
-    property real shadow: 0
+    // A very soft drop shadow beneath the glass: its opacity, its blur's
+    // deviation, and how far down it falls.
+    property real shadow: 0.25
+    property real shadowBlur: glyphs.font.pixelSize * 0.08
+    property real shadowOffset: glyphs.font.pixelSize * 0.055
     readonly property bool effects: GraphicsInfo.api !== GraphicsInfo.Software
     // The field's deviation: the distance it resolves reaches 3 sigma, past the
     // bevel. The fine field's reaches past the rim at its widest, and turns only
@@ -31,6 +35,8 @@ Item {
     readonly property real sigmaFine: Math.max(0.5, bevel * 0.27)
     // Room around the glyphs for the field to fall off, and for the outline and shadow.
     readonly property real pad: Math.ceil(Math.max(glyphs.font.pixelSize * 0.12, 3 * sigma + 3))
+    // Room around the glyphs for the shadow's blur to fall off.
+    readonly property real shadowMargin: Math.ceil(3 * shadowBlur + Math.abs(shadowOffset) + 2)
     implicitWidth: glyphs.implicitWidth - 2 * pad
     implicitHeight: glyphs.implicitHeight - 2 * pad
 
@@ -107,6 +113,47 @@ Item {
         readonly property vector2d stride: Qt.vector2d(0, glass.sigmaFine / 4 / height)
         fragmentShader: Qt.resolvedUrl("glass-field.frag.qsb")
     }
+    // The drop shadow: the coverage blurred widely along each axis in turn,
+    // then tinted, in layers that render only when the text changes. Taps a
+    // device pixel or less apart cover every stroke; the second pass reads the
+    // smooth first, and so needs little resolution.
+    readonly property int shadowTaps: Math.min(64, Math.ceil(3 * shadowBlur * Screen.devicePixelRatio))
+    ShaderEffect {
+        id: shadowAcross
+        x: glyphs.x - glass.shadowMargin
+        y: glyphs.y - glass.shadowMargin
+        width: glyphs.width + 2 * glass.shadowMargin
+        height: glyphs.height + 2 * glass.shadowMargin
+        visible: false
+        layer.enabled: glass.effects && glass.shadow > 0
+        layer.smooth: true
+        layer.format: ShaderEffectSource.RGBA16F
+        readonly property Item source: glyphs
+        readonly property vector2d stride: Qt.vector2d(3 * glass.shadowBlur / glass.shadowTaps / glyphs.width, 0)
+        readonly property real taps: glass.shadowTaps
+        readonly property vector2d origin: Qt.vector2d(-glass.shadowMargin / glyphs.width, -glass.shadowMargin / glyphs.height)
+        readonly property vector2d extent: Qt.vector2d(width / glyphs.width, height / glyphs.height)
+        readonly property vector4d tint: Qt.vector4d(1, 1, 1, 1)
+        fragmentShader: Qt.resolvedUrl("glass-shadow.frag.qsb")
+    }
+    ShaderEffect {
+        x: shadowAcross.x
+        y: shadowAcross.y + glass.shadowOffset
+        width: shadowAcross.width
+        height: shadowAcross.height
+        visible: glass.effects && glass.shadow > 0
+        layer.enabled: visible
+        layer.smooth: true
+        layer.format: ShaderEffectSource.RGBA16F
+        layer.textureSize: Qt.size(Math.ceil(width / 2), Math.ceil(height / 2))
+        readonly property Item source: shadowAcross
+        readonly property vector2d stride: Qt.vector2d(0, 3 * glass.shadowBlur / glass.shadowTaps / height)
+        readonly property real taps: glass.shadowTaps
+        readonly property vector2d origin: Qt.vector2d(0, 0)
+        readonly property vector2d extent: Qt.vector2d(1, 1)
+        readonly property vector4d tint: Qt.vector4d(0, 0, 0, glass.shadow)
+        fragmentShader: Qt.resolvedUrl("glass-shadow.frag.qsb")
+    }
     ShaderEffect {
         x: glyphs.x
         y: glyphs.y
@@ -130,7 +177,6 @@ Item {
         readonly property real lift: glass.lift
         readonly property real rim: glass.rim
         readonly property real outline: glass.outline
-        readonly property real shadow: glass.shadow
         // OpenGL's window coordinates start at the bottom.
         readonly property real flipY: GraphicsInfo.api === GraphicsInfo.OpenGL ? 1 : 0
         fragmentShader: Qt.resolvedUrl("glass-text.frag.qsb")
