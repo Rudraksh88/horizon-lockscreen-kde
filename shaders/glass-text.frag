@@ -22,6 +22,7 @@ layout(std140, binding = 0) uniform buf {
     float dispersion;
     float blur;
     float lift;
+    float saturation;
     float rim;
     float outline;
     float flipY;
@@ -132,8 +133,12 @@ void main() {
     vec2 offset = normal * refraction * slope;
     // Frost blurs less through the steep rim, so what it bends stays legible.
     vec3 body = mix(backdrop(clear, window, offset), backdrop(source, window, offset), blur * (1.0 - 0.75 * slope));
-    // Glass gathers light, a little more toward the top.
-    body = 1.0 - (1.0 - body) * (1.0 - lift * (0.8 + 0.4 * (1.0 - qt_TexCoord0.y)));
+    // Vibrancy: the backdrop's colours, saturated as a blur material saturates
+    // them, and the light the glass gathers, a little more toward the top,
+    // added as SwiftUI's plusLighter adds it: min(1, backdrop + light). The
+    // colours then tint the brightening rather than wash out in it.
+    body = clamp(mix(vec3(dot(body, vec3(0.2126, 0.7152, 0.0722))), body, saturation), 0.0, 1.0);
+    body = min(body + lift * (0.8 + 0.4 * (1.0 - qt_TexCoord0.y)), 1.0);
     // Seen through the steep rim, the glass is thicker and a little darker.
     body *= 1.0 - 0.16 * slope;
 

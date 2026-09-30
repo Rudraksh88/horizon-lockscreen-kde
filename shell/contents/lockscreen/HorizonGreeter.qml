@@ -157,7 +157,7 @@ Item {
             }
         }
 
-        // Vibrant: the wallpaper's own colors, strongly lightened.
+        // Vibrant: the wallpaper's own colors, saturated and strongly lightened.
         GlassText {
             id: date
             backdrop: backdrop
@@ -168,7 +168,7 @@ Item {
             font { family: root.displayFont; pixelSize: Math.round(Math.max(16, root.height * 0.027)); weight: Font.Medium }
             refraction: 0
             blur: 1
-            lift: 0.66
+            lift: 0.4
             rim: 0.18
             outline: 0
             shadow: 0.2

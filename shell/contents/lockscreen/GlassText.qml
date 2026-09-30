@@ -17,8 +17,10 @@ Item {
     property real dispersion: 0.6
     // How much of the backdrop shows through blurred, from 0 to 1.
     property real blur: 0.8
-    // How much the glass lightens what it shows.
+    // How much light the glass adds to what it shows, as plusLighter adds it,
+    // and how much it saturates the colours beneath first.
     property real lift: 0.22
+    property real saturation: 1.16
     // The specular rim's strength, and the dark outline's.
     property real rim: 0.5
     property real outline: 0.13
@@ -175,6 +177,7 @@ Item {
         readonly property real dispersion: glass.dispersion
         readonly property real blur: Math.min(1, Math.max(0, glass.blur))
         readonly property real lift: glass.lift
+        readonly property real saturation: glass.saturation
         readonly property real rim: glass.rim
         readonly property real outline: glass.outline
         // OpenGL's window coordinates start at the bottom.
