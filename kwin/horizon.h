@@ -2,9 +2,15 @@
 #pragma once
 
 #include <effect/effect.h>
+#include <QDateTime>
 #include <QElapsedTimer>
+#include <QFutureWatcher>
+#include <QImage>
+#include <QThreadPool>
 #include <QTimer>
 #include <map>
+
+class KDirWatch;
 
 namespace KWin {
 class GLTexture;
@@ -19,6 +25,8 @@ class HorizonEffect final : public Effect
     Q_PROPERTY(int snapshotCount READ snapshotCount)
     Q_PROPERTY(int completedTransitions READ completedTransitions)
     Q_PROPERTY(QString lastError READ lastError)
+    Q_PROPERTY(bool wallpaperReady READ wallpaperReady)
+    Q_PROPERTY(qulonglong libraryInode READ libraryInode)
 public:
     HorizonEffect();
     ~HorizonEffect() override;
@@ -33,6 +41,8 @@ public:
     int snapshotCount() const { return int(m_frames.size()); }
     int completedTransitions() const { return m_completed; }
     QString lastError() const { return m_lastError; }
+    bool wallpaperReady() const;
+    qulonglong libraryInode() const;
 
 public Q_SLOTS:
     // This exercises rendering only, and is available only in an explicit test process.
@@ -40,6 +50,7 @@ public Q_SLOTS:
     void cancelPreview();
     bool captureNextFrame(const QString &path);
     bool captureOutputFrame(const QString &path, int index);
+    bool saveSnapshot(const QString &path, int index);
 
 private Q_SLOTS:
     void prepareForSleep(bool sleeping);
@@ -47,8 +58,23 @@ private Q_SLOTS:
 private:
     enum class Phase { Idle, Locking, Holding, Unlocking };
     struct Frame;
+    // The KDE lock screen wallpaper, used as the transition background.
+    struct WallpaperSource {
+        QString path;
+        bool stretch = false;
+        QSize target;
+        QDateTime modified;
+        qint64 bytes = -1;
+        bool operator==(const WallpaperSource &) const = default;
+    };
+    struct DecodedWallpaper {
+        WallpaperSource source;
+        QImage image;
+    };
+    static DecodedWallpaper decodeWallpaper(const WallpaperSource &source);
     bool loadShaders();
     bool captureDesktop();
+    void captureUnlock();
     std::unique_ptr<Frame> allocateFrame(LogicalOutput *output);
     void beginLock();
     void beginUnlock();
@@ -59,9 +85,20 @@ private:
     void blur(Frame &frame, float progress);
     float progress() const;
     void reportError(const QString &message);
+    WallpaperSource currentWallpaper() const;
+    void reloadWallpaper();
+    void wallpaperDecoded();
     std::map<LogicalOutput *, std::unique_ptr<Frame>> m_frames;
     std::unique_ptr<GLShader> m_blurShader;
     std::unique_ptr<GLShader> m_compositeShader;
+    std::unique_ptr<GLTexture> m_wallpaper;
+    // The configured image, and the image the texture was decoded from.
+    WallpaperSource m_wallpaperSource;
+    WallpaperSource m_textureSource;
+    QThreadPool m_decodePool;
+    QFutureWatcher<DecodedWallpaper> m_decodeWatcher;
+    std::unique_ptr<KDirWatch> m_configWatch;
+    QTimer m_wallpaperReload;
     QElapsedTimer m_clock;
     QTimer m_deadline;
     Phase m_phase = Phase::Idle;

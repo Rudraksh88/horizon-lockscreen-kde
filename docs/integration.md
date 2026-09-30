@@ -4,15 +4,27 @@
 
 - `kwin/`: native OpenGL compositor effect, private KWin 6.7 API.
 - `shell/`: separate Plasma/Shell package with KDE's authentication context.
-- `shaders/horizon-background.frag`: QML background compiled with Qt ShaderTools.
+- `shaders/horizon-background.frag`: QML background when there is no wallpaper.
+- `shaders/glass.frag`, `shaders/glass-text.frag`: the greeter's liquid glass
+  panes and clock, compiled with Qt ShaderTools.
 - `qml/`, `src/`: standalone synthetic-desktop motion preview.
 - `scripts/manage.py`: user-local installation, activation, and restoration.
 
-The package's `X-Plasma-FallbackPackage` is `org.kde.plasma.desktop`. The greeter
-reads `[Shell] ShellPackage` in `plasmashellrc`; Horizon supplies only the
-lockscreen and inherits normal desktop resources. Selecting a shell package
-also affects resource selection on a future plasmashell start, so the fallback
-must remain installed. This machine's existing custom system lockscreen files
+The package's `X-Plasma-FallbackPackage` is `org.kde.plasma.desktop`; Horizon
+supplies only the lockscreen. The greeter takes its shell package from
+`[Shell] ShellPackage` in `plasmashellrc`, or else from `PLASMA_DEFAULT_SHELL`
+([`ShellIntegration::defaultShell`](https://github.com/KDE/kscreenlocker/blob/Plasma/6.7/settings/shell_integration.cpp)).
+plasmashell reads the same key to choose the desktop shell, whose layout lives
+in `plasma-<shell>-appletsrc`, so setting it replaces the desktop's layout at
+the next plasmashell start. Instead, the effect adds `PLASMA_DEFAULT_SHELL` to
+the greeter's environment with `KSldApp::setGreeterEnvironment`, which KScreenLocker
+uses for the greeter process alone. KWin sets that environment from its own in
+`WaylandServer::initScreenLocker`, while creating the workspace and before the
+compositor loads effects. Unloading the effect restores KWin's environment.
+(An `Environment=` drop-in for KWin's systemd unit also reaches the greeter, but
+KWin passes its environment on to Xwayland and to applications that global
+shortcuts launch, so a plasmashell started from such a terminal would pick up
+Horizon's shell.) This machine's existing custom system lockscreen files
 are not edited.
 
 ## Lock handoff
@@ -21,8 +33,20 @@ are not edited.
 state. The effect captures the current visible scene once, in sRGB, into one
 GPU texture per output. It does not delay input locking. It animates those
 frozen images over the real greeter, using separable blur, scale, dimming, and
-the horizon mask. During the final portion, the compositor overlay fades out
-to expose the matching QML background and its foreground controls.
+the horizon mask. Behind them it draws the lock screen wallpaper, or the
+horizon when it has none. During the final portion, the compositor overlay
+fades out to expose the greeter, which shows the same wallpaper, and its
+foreground controls.
+
+The capture paints each output through a temporary `SceneView`, as KWin's
+screen transform effect does when it captures the old screen. That runs the
+full effect chain, so window blur and other window effects appear in the
+snapshot; the effect excludes itself while capturing, and the view skips the
+overlay (cursor and drag icon). Rendering `containerItem` directly, as 0.2 did,
+bypassed every effect: blur behind translucent windows vanished when locking
+began and returned only when the unlock transition ended. KWin's blur is
+inactive while `lockState()` is `Locked`, which is after `aboutToLock` and
+before `unlocked`.
 
 **Visibility boundary:** pre-lock desktop content can remain visible for up
 to 950 ms while the entry fade runs. Input may already be locked during that
@@ -44,13 +68,29 @@ success requires the confirmation action used by the stock greeter.
 
 Authenticated success fades the controls for 180 ms, then calls `Qt.quit()`.
 Both QML and KDE's C++ quit handler check the authenticated state. The native
-effect listens specifically to `KSldApp::unlocked`, waits until the next paint
-for restored desktop visibility, then captures the desktop and reveals it.
-It does not retain a password-entry screenshot.
+effect listens specifically to `KSldApp::unlocked`. It covers the screen with
+its background at once, and captures the desktop in a queued call: KDE emits
+`unlocked` before `lockStateChanged`, which restores window visibility. It then
+reveals the desktop. It does not retain a password-entry screenshot.
 
 `EffectsHandler::screenLockingChanged(false)` is unsuitable for this gate:
 it also occurs for the intermediate `AcquiringLock` state. Only the explicit
 unlocked signal starts the reverse transition.
+
+## Wallpaper
+
+The greeter receives KDE's wallpaper item as the `wallpaper` context property,
+parented behind the shell's root item, and shows it. The glass samples a
+half-resolution copy of it, blurred and unblurred. Glass shaders map
+`gl_FragCoord` to the window, with the device pixel ratio measured from the
+texture coordinate's derivative, so fractional scaling needs no plumbing.
+
+The effect reads the same setting from `kscreenlockerrc`: the Image plugin's
+`Image` (a file or a wallpaper package) and `FillMode`. It decodes the image on
+a worker thread, no larger than the largest output, and keeps one texture. It
+watches `kscreenlockerrc` and output changes, and checks the setting again on
+each lock; an image not yet decoded is not shown. Other plugins, other fill
+modes than Crop and Stretch, and missing files leave the horizon background.
 
 ## Output geometry and interruption
 
@@ -86,6 +126,14 @@ effect interactions need a live trial.
 - Activation rollback tests use real temporary KConfig files and mocked KWin
   calls; they never alter the host compositor.
 
+- Lock and unlock snapshots equal the screen with KWin Blur active behind a
+  translucent window (noise disabled). With this machine's effect set, Better
+  Blur DX, ShapeCorners, and scripted effects included, five lock/unlock
+  previews at 2880x1800, scale 1.5, completed with snapshots identical to the
+  screen.
+- The held background is the wallpaper, upright and cropped; the greeter's
+  background matches it where it draws no controls.
+
 The native rendering tests simulate transition timing on an unlocked private
 compositor. They do **not** prove the complete lock/authenticate/unlock handoff.
 The automated greeter tests mock authentication; automation submitted no real
@@ -95,6 +143,7 @@ credentials. The separate user-facing greeter trial completed authentication.
 
 1. Closable real-greeter test window: prompt focus, wrong/correct password,
    keyboard layouts, Caps Lock, on-screen keyboard, fingerprint if available.
+   Closing it without unlocking adds a `pam_faillock` record.
 2. Explicit activation, then a normal lock and unlock. Confirm the desktop
    snapshot fades continuously into the greeter and the reverse has no flash.
 3. Idle/menu/logind/suspend entry, DPMS recovery, output hotplug, and repeated

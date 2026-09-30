@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 
 Item {
     id: root
     required property var authentication
     property string userName: ""
+    property string userImage: ""
+    // KDE's lock screen wallpaper, which the greeter shows behind this item.
+    property Item wallpaper: null
     property bool capsLocked: false
     property int failureDelay: 1800
     property string message: ""
@@ -16,6 +20,12 @@ Item {
     property date now: new Date()
     readonly property bool exiting: exitAnimation.running
     readonly property alias passwordField: password
+    // What glass refracts: the wallpaper covering the whole window, blurred and not.
+    readonly property alias backdrop: backdrop
+    readonly property alias clearBackdrop: backdropSource
+    readonly property bool glass: GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property string displayFont: Qt.fontFamilies().includes("SF Pro Display") ? "SF Pro Display" : "Inter Display"
+    readonly property string textFont: Qt.fontFamilies().includes("SF Pro Text") ? "SF Pro Text" : "Inter"
     signal unlockReady()
 
     function clearSecret(): void { PasswordSync.password = ""; }
@@ -37,63 +47,164 @@ Item {
         authentication.respond(response);
     }
 
-    Rectangle { anchors.fill: parent; color: "#080d16" }
+    // Without a wallpaper, the greeter draws its own horizon.
+    Rectangle { anchors.fill: parent; color: "#080d16"; visible: !root.wallpaper }
     ShaderEffect {
+        id: horizon
         anchors.fill: parent
-        visible: GraphicsInfo.api !== GraphicsInfo.Software
+        visible: !root.wallpaper && root.glass
         property vector2d viewportSize: Qt.vector2d(width, height)
         fragmentShader: Qt.resolvedUrl("horizon.frag.qsb")
+    }
+    ShaderEffectSource {
+        id: backdropSource
+        width: root.width
+        height: root.height
+        visible: false
+        sourceItem: root.glass ? (root.wallpaper ?? horizon) : null
+        hideSource: false
+        // Glass blurs or bends it, so half resolution is plenty.
+        textureSize: Qt.size(Math.ceil(root.width / 2), Math.ceil(root.height / 2))
+    }
+    MultiEffect {
+        id: backdrop
+        width: root.width
+        height: root.height
+        visible: false
+        layer.enabled: root.glass
+        source: backdropSource
+        autoPaddingEnabled: false
+        blurEnabled: true
+        blurMax: 64
+        blur: 0.5
+        saturation: 0.25
     }
 
     Item {
         id: foreground
         anchors.fill: parent
         opacity: root.foregroundOpacity
-        // Lift the prompt above the compositor's on-screen keyboard when shown.
-        transform: Translate { y: InputMethod.visible ? -Math.max(0, root.height * 0.70 - InputMethod.keyboardRectangle.y) : 0 }
-        Column {
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: parent.height * 0.235
-            spacing: 6
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Qt.formatTime(root.now, "hh:mm")
-                color: "#eef2f7"; renderType: Text.NativeRendering
-                font { family: "Inter Display"; styleName: "Light"; pixelSize: Math.min(root.height * 0.145, 112); weight: Font.Light; letterSpacing: -4 }
-            }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Qt.formatDate(root.now, "dddd, MMMM d")
-                color: "#97a6ba"; font.pixelSize: Math.max(12, root.height * 0.021)
+        // Rise into place, and clear the compositor's on-screen keyboard when shown.
+        transform: Translate {
+            y: (1 - root.foregroundOpacity) * 16
+               - (InputMethod.visible ? Math.max(0, login.y + login.height + 16 - InputMethod.keyboardRectangle.y) : 0)
+        }
+
+        // Only enough shade to keep text legible on bright wallpapers.
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.20) }
+                GradientStop { position: 0.34; color: Qt.rgba(0, 0, 0, 0) }
+                GradientStop { position: 0.62; color: Qt.rgba(0, 0, 0, 0) }
+                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.30) }
             }
         }
-        Column {
+
+        // Vibrant: the wallpaper's own colors, strongly lightened.
+        GlassText {
+            id: date
+            backdrop: backdrop
+            clearBackdrop: backdropSource
             anchors.horizontalCenter: parent.horizontalCenter
-            y: parent.height * 0.58
-            width: Math.min(360, root.width - 40)
-            spacing: 14
+            y: Math.round(root.height * 0.07)
+            text: Qt.formatDate(root.now, "ddd MMM d")
+            font { family: root.displayFont; pixelSize: Math.round(Math.max(16, root.height * 0.027)); weight: Font.DemiBold }
+            refraction: 0
+            clarity: 0
+            lift: 0.66
+            rim: 0.18
+            shadow: 0.2
+        }
+        GlassText {
+            id: clock
+            backdrop: backdrop
+            clearBackdrop: backdropSource
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: date.bottom
+            anchors.topMargin: -Math.round(root.height * 0.012)
+            text: Qt.formatTime(root.now, "hh:mm")
+            font { family: root.displayFont; pixelSize: Math.round(root.height * 0.14); weight: Font.DemiBold; letterSpacing: -root.height * 0.002 }
+        }
+
+        Column {
+            id: login
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Math.round(Math.max(72, root.height * 0.11)) }
+            width: Math.min(320, root.width - 40)
+            spacing: 12
+
+            GlassPanel {
+                id: avatar
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 64
+                height: 64
+                backdrop: backdrop
+                refraction: 6
+                frost: 0.12
+                Image {
+                    id: face
+                    anchors { fill: parent; margins: 3 }
+                    source: root.userImage.length === 0 ? "" : root.userImage.startsWith("/") ? "file://" + root.userImage : root.userImage
+                    sourceSize: Qt.size(width * 2, height * 2)
+                    fillMode: Image.PreserveAspectCrop
+                    visible: !root.glass
+                    layer.enabled: root.glass
+                }
+                MultiEffect {
+                    anchors.fill: face
+                    source: face
+                    visible: root.glass && face.status === Image.Ready
+                    maskEnabled: true
+                    maskSource: faceMask
+                    maskThresholdMin: 0.5
+                    maskSpreadAtMin: 1
+                }
+                Item {
+                    id: faceMask
+                    anchors.fill: face
+                    visible: false
+                    layer.enabled: root.glass
+                    Rectangle { anchors.fill: parent; radius: width / 2 }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: face.status !== Image.Ready
+                    text: (root.userName || "?").charAt(0).toUpperCase()
+                    color: "white"
+                    font { family: root.displayFont; pixelSize: 26; weight: Font.Medium }
+                }
+            }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.userName || qsTr("Welcome back")
-                color: "#c6d0df"; font.pixelSize: 14
+                color: "white"
+                font { family: root.textFont; pixelSize: 15; weight: Font.DemiBold }
                 textFormat: Text.PlainText
             }
-            Rectangle {
-                width: 270; height: 44; radius: 22
+            GlassPanel {
+                id: field
                 anchors.horizontalCenter: parent.horizontalCenter
-                color: "#141e2d"; border.color: password.activeFocus ? "#6789b0" : "#33445a"
+                width: 264
+                height: 40
+                backdrop: backdrop
+                frost: password.activeFocus ? 0.12 : 0.08
+                rim: password.activeFocus ? 0.75 : 0.5
                 TextField {
                     id: password
                     objectName: "passwordField"
-                    anchors { left: parent.left; right: submitButton.left; top: parent.top; bottom: parent.bottom; leftMargin: 8 }
+                    anchors { left: parent.left; right: submitButton.left; top: parent.top; bottom: parent.bottom; leftMargin: 8; rightMargin: 4 }
                     enabled: !root.submitting && !cooldown.running && !root.confirmUnlock
                     text: PasswordSync.password
-                    placeholderText: root.confirmUnlock ? qsTr("Ready to unlock") : root.secretPrompt ? qsTr("Password") : root.authentication.prompt
+                    placeholderText: root.confirmUnlock ? qsTr("Ready to unlock") : root.secretPrompt ? qsTr("Enter Password") : root.authentication.prompt
                     echoMode: root.secretPrompt ? TextInput.Password : TextInput.Normal
+                    passwordCharacter: "●"
                     inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | (root.secretPrompt ? Qt.ImhHiddenText : 0)
-                    color: "#e5edf7"; placeholderTextColor: "#8493a8"
+                    color: "white"
+                    placeholderTextColor: Qt.rgba(1, 1, 1, 0.62)
+                    selectionColor: Qt.rgba(1, 1, 1, 0.3)
+                    selectedTextColor: "white"
                     background: Item {}
-                    font.pixelSize: 12
+                    font { family: root.textFont; pixelSize: 13; letterSpacing: root.secretPrompt && text.length > 0 ? 1.5 : 0 }
                     selectByMouse: true
                     Accessible.name: root.secretPrompt ? qsTr("Password") : qsTr("Authentication response")
                     onAccepted: root.submit()
@@ -104,28 +215,38 @@ Item {
                     id: submitButton
                     objectName: "submitButton"
                     anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
-                    width: 32; height: 32
+                    width: 28
+                    height: 28
                     text: root.submitting ? "…" : "→"
                     enabled: !root.submitting && !cooldown.running
+                    opacity: password.length > 0 || root.confirmUnlock || submitButton.activeFocus ? 1 : 0.55
                     Accessible.name: qsTr("Unlock")
-                    background: Rectangle { radius: 16; color: submitButton.activeFocus ? "#537297" : "#25354b" }
-                    contentItem: Text { text: submitButton.text; color: "#c2d2e7"; font.pixelSize: 18; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle {
+                        radius: height / 2
+                        color: Qt.rgba(1, 1, 1, submitButton.activeFocus || submitButton.hovered ? 0.34 : 0.2)
+                        border.color: Qt.rgba(1, 1, 1, 0.3)
+                    }
+                    contentItem: Text {
+                        text: submitButton.text
+                        color: "white"
+                        font { family: root.textFont; pixelSize: 15; weight: Font.DemiBold }
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                     onClicked: root.submit()
                 }
             }
             Text {
                 width: parent.width
                 text: [root.capsLocked ? qsTr("Caps Lock is on") : "", root.message].filter(value => value.length > 0).join("\n")
-                color: "#b9c6d8"; font.pixelSize: 12
-                wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; textFormat: Text.PlainText
+                color: Qt.rgba(1, 1, 1, 0.86)
+                font { family: root.textFont; pixelSize: 12 }
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
-        }
-        Text {
-            anchors { bottom: parent.bottom; bottomMargin: 66; horizontalCenter: parent.horizontalCenter }
-            text: qsTr("A MOMENT OF STILLNESS"); color: "#52627a"
-            font { pixelSize: 9; letterSpacing: 3 }
         }
     }
     Connections {

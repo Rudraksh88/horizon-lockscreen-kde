@@ -17,6 +17,10 @@ Item {
     property bool suspendToDiskSupported: false
     signal suspendToRam()
     signal suspendToDisk()
+    // KDE's configured lock screen wallpaper, parented behind this item.
+    // qmllint disable unqualified
+    readonly property Item lockWallpaper: typeof wallpaper === "undefined" ? null : wallpaper
+    // qmllint enable unqualified
     implicitWidth: 1280
     implicitHeight: 800
     Kirigami.Theme.inherit: false
@@ -27,12 +31,27 @@ Item {
 
     component FooterButton: ToolButton {
         id: control
+        required property HorizonGreeter greeterItem
+        font { family: control.greeterItem.textFont; pixelSize: 12; weight: Font.Medium }
+        leftPadding: 14
+        rightPadding: 14
+        topPadding: 6
+        bottomPadding: 6
         contentItem: Text {
             text: control.text
             font: control.font
-            color: control.enabled ? "#97a6ba" : "#52627a"
+            color: Qt.rgba(1, 1, 1, control.enabled ? 0.92 : 0.45)
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
+        }
+        background: GlassPanel {
+            implicitHeight: 30
+            backdrop: control.greeterItem.backdrop
+            refraction: 4
+            bevel: 10
+            frost: control.down ? 0.2 : control.hovered || control.visualFocus ? 0.14 : 0.07
+            rim: control.visualFocus ? 0.8 : 0.45
+            shadow: 0.14
         }
     }
 
@@ -46,19 +65,23 @@ Item {
     HorizonGreeter {
         id: greeter
         anchors.fill: parent
-        // These two context properties are supplied by kscreenlocker_greet.
+        // These context properties are supplied by kscreenlocker_greet.
         // qmllint disable unqualified
         authentication: authenticator
         userName: kscreenlocker_userName
+        userImage: kscreenlocker_userImage
         // qmllint enable unqualified
+        wallpaper: root.lockWallpaper
         capsLocked: caps.locked
         onUnlockReady: Qt.quit()
     }
 
     RowLayout {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
+        spacing: 10
         opacity: greeter.foregroundOpacity
         FooterButton {
+            greeterItem: greeter
             text: qsTr("Keyboard")
             Accessible.name: qsTr("Show virtual keyboard")
             onClicked: {
@@ -69,6 +92,7 @@ Item {
         }
         FooterButton {
             id: keyboardButton
+            greeterItem: greeter
             Workspace.KeyboardLayoutSwitcher {
                 id: layoutSwitcher
                 anchors.fill: parent
@@ -80,8 +104,8 @@ Item {
             onClicked: layoutSwitcher.keyboardLayout.switchToNextLayout()
         }
         Item { Layout.fillWidth: true }
-        FooterButton { text: qsTr("Switch user"); visible: sessions.canSwitchUser; onClicked: { greeter.clearSecret(); sessions.switchUser(); } }
-        FooterButton { text: qsTr("Sleep"); visible: root.suspendToRamSupported; onClicked: { greeter.clearSecret(); root.suspendToRam(); } }
+        FooterButton { greeterItem: greeter; text: qsTr("Switch User"); visible: sessions.canSwitchUser; onClicked: { greeter.clearSecret(); sessions.switchUser(); } }
+        FooterButton { greeterItem: greeter; text: qsTr("Sleep"); visible: root.suspendToRamSupported; onClicked: { greeter.clearSecret(); root.suspendToRam(); } }
         Breeze.Battery {}
     }
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(HorizonLock VERSION 0.2.0 LANGUAGES CXX)
+project(HorizonLock VERSION 0.3.1 LANGUAGES CXX)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2 ShaderTools)
 qt_standard_project_setup(REQUIRES 6.5)
@@ -30,10 +30,14 @@ if(HORIZON_BUILD_KWIN)
 endif()
 
 set(HORIZON_SHELL "${CMAKE_BINARY_DIR}/shell")
+set(HORIZON_QSB Qt6::qsb --glsl "100 es,120,150" --hlsl 50 --msl 12)
 add_custom_target(horizon-shell ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shell" "${HORIZON_SHELL}"
-    COMMAND Qt6::qsb --glsl "100 es,120,150" --hlsl 50 --msl 12
-        -o "${HORIZON_SHELL}/contents/lockscreen/horizon.frag.qsb"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/horizon.frag.qsb"
         "${CMAKE_SOURCE_DIR}/shaders/horizon-background.frag"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/glass.frag.qsb"
+        "${CMAKE_SOURCE_DIR}/shaders/glass.frag"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/glass-text.frag.qsb"
+        "${CMAKE_SOURCE_DIR}/shaders/glass-text.frag"
     VERBATIM
 )

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "horizon.h"
+#include <KConfig>
+#include <KConfigGroup>
+#include <KDirWatch>
 #include <KScreenLocker/KsldApp>
 #include <core/output.h>
 #include <core/rendertarget.h>
@@ -10,13 +13,26 @@
 #include <opengl/glshader.h>
 #include <opengl/glshadermanager.h>
 #include <opengl/gltexture.h>
-#include <scene/itemrenderer.h>
+#include <scene/item.h>
+#include <scene/scene.h>
 #include <scene/workspacescene.h>
 #include <QDBusConnection>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QLoggingCategory>
+#include <QProcessEnvironment>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QVector4D>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
+#include <dlfcn.h>
+#include <limits>
+#include <sys/stat.h>
 
 Q_LOGGING_CATEGORY(horizonLog, "horizon.lock")
 
@@ -40,10 +56,105 @@ struct HorizonEffect::Frame {
     std::unique_ptr<GLFramebuffer> blurredFbo;
 };
 
+// An offscreen view of one output. Painting it runs KWin's complete effect
+// chain, as KWin's own screen transform effect does, so blur and other window
+// effects appear in the snapshot. Like the desktop itself, it has no cursor or
+// drag icon: those belong to the overlay.
+class SnapshotView final : public SceneView
+{
+public:
+    SnapshotView(WorkspaceScene *scene, LogicalOutput *output)
+        : SceneView(scene, output, nullptr, nullptr)
+        , m_overlay(scene->overlayItem())
+    {
+    }
+    bool shouldRenderItem(Item *item) const override
+    {
+        for (Item *ancestor = item; ancestor; ancestor = ancestor->parentItem()) {
+            if (ancestor == m_overlay) return false;
+        }
+        return SceneView::shouldRenderItem(item);
+    }
+
+private:
+    Item *m_overlay;
+};
+
+// The file this library was loaded from, as it was when loaded. KWin never
+// unloads an effect's code, so after a reinstall it keeps running the old code
+// until the session ends; scripts/manage.py compares this with the installed file.
+static qulonglong loadedInode()
+{
+    Dl_info info;
+    struct stat file;
+    if (dladdr(reinterpret_cast<void *>(&loadedInode), &info) && info.dli_fname && stat(info.dli_fname, &file) == 0) {
+        return file.st_ino;
+    }
+    return 0;
+}
+static const qulonglong s_libraryInode = loadedInode();
+
 static QByteArray resource(const char *path)
 {
     QFile file(QString::fromUtf8(path));
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Selects Horizon's shell package for the lock screen alone. KWin starts the
+// greeter, and only the greeter, with this environment, and the greeter uses
+// PLASMA_DEFAULT_SHELL when plasmashellrc names no shell package. plasmashell
+// reads plasmashellrc too, so setting ShellPackage there would switch the
+// desktop shell and its layout as well.
+static void selectGreeterShell(bool horizon)
+{
+    QProcessEnvironment environment = kwinApp()->processStartupEnvironment();
+    if (horizon && !QStandardPaths::locate(QStandardPaths::GenericDataLocation, QStringLiteral("plasma/shells/org.rtx.horizon/metadata.json")).isEmpty()) {
+        environment.insert(QStringLiteral("PLASMA_DEFAULT_SHELL"), QStringLiteral("org.rtx.horizon"));
+    }
+    ScreenLocker::KSldApp::self()->setGreeterEnvironment(environment);
+}
+
+static QString lockConfigPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/kscreenlockerrc");
+}
+
+// Plasma chooses dark package images for dark color schemes, unless the
+// configured URL asks for one variant explicitly.
+static bool prefersDarkImages(const QString &fragment)
+{
+    if (fragment == QLatin1String("dark")) return true;
+    if (fragment == QLatin1String("light")) return false;
+    const KConfig globals(QStringLiteral("kdeglobals"));
+    const QStringList rgb = globals.group(QStringLiteral("Colors:Window")).readEntry("BackgroundNormal", QString()).split(QLatin1Char(','));
+    return rgb.size() >= 3 && qGray(rgb[0].toInt(), rgb[1].toInt(), rgb[2].toInt()) < 192;
+}
+
+// The image Plasma's image wallpaper would pick from a package for this size.
+static QString packageImage(const QDir &package, const QSize &target, bool dark)
+{
+    QDir images(package.filePath(QStringLiteral("contents/images")));
+    if (dark && package.exists(QStringLiteral("contents/images_dark"))) {
+        images.setPath(package.filePath(QStringLiteral("contents/images_dark")));
+    }
+    static const QRegularExpression dimensions(QStringLiteral("^(\\d+)x(\\d+)$"));
+    const float desiredAspect = target.height() > 0 ? float(target.width()) / target.height() : 16.0f / 9.0f;
+    QString best;
+    float bestDistance = std::numeric_limits<float>::max();
+    for (const QFileInfo &file : images.entryInfoList(QDir::Files)) {
+        const auto match = dimensions.match(file.completeBaseName());
+        const QSize size = match.hasMatch() ? QSize(match.captured(1).toInt(), match.captured(2).toInt()) : QSize();
+        if (size.isEmpty()) continue;
+        // The same weighting as Plasma's package finder, which penalizes upscaling.
+        float delta = size.width() - target.width();
+        delta = delta >= 0 ? delta : -delta * 2;
+        const float distance = std::abs(float(size.width()) / size.height() - desiredAspect) * 25000 + delta;
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = file.absoluteFilePath();
+        }
+    }
+    return best;
 }
 
 HorizonEffect::HorizonEffect()
@@ -56,17 +167,41 @@ HorizonEffect::HorizonEffect()
         connect(locker, &ScreenLocker::KSldApp::aboutToLock, this, &HorizonEffect::beginLock);
         // Do not use screenLockingChanged(false): it also means AcquiringLock.
         connect(locker, &ScreenLocker::KSldApp::unlocked, this, &HorizonEffect::beginUnlock);
+        // KWin set the greeter's environment before loading effects.
+        selectGreeterShell(true);
     }
-    connect(effects, &EffectsHandler::screenRemoved, this, [this] { stop(); });
-    connect(effects, &EffectsHandler::screenAdded, this, [this](LogicalOutput *output) {
-        stop();
+    // Decode one wallpaper at a time, and coalesce bursts of configuration writes.
+    m_decodePool.setMaxThreadCount(1);
+    m_wallpaperReload.setSingleShot(true);
+    m_wallpaperReload.setInterval(250);
+    connect(&m_wallpaperReload, &QTimer::timeout, this, &HorizonEffect::reloadWallpaper);
+    connect(&m_decodeWatcher, &QFutureWatcher<DecodedWallpaper>::finished, this, &HorizonEffect::wallpaperDecoded);
+    m_configWatch = std::make_unique<KDirWatch>();
+    m_configWatch->addFile(lockConfigPath());
+    connect(m_configWatch.get(), &KDirWatch::dirty, &m_wallpaperReload, qOverload<>(&QTimer::start));
+    connect(m_configWatch.get(), &KDirWatch::created, &m_wallpaperReload, qOverload<>(&QTimer::start));
+    connect(m_configWatch.get(), &KDirWatch::deleted, &m_wallpaperReload, qOverload<>(&QTimer::start));
+
+    auto watchOutput = [this](LogicalOutput *output) {
         connect(output, &LogicalOutput::geometryChanged, this, &HorizonEffect::stop);
         connect(output, &LogicalOutput::scaleChanged, this, &HorizonEffect::stop);
+        // The decoded wallpaper covers the largest output.
+        connect(output, &LogicalOutput::geometryChanged, &m_wallpaperReload, qOverload<>(&QTimer::start));
+        connect(output, &LogicalOutput::scaleChanged, &m_wallpaperReload, qOverload<>(&QTimer::start));
+    };
+    connect(effects, &EffectsHandler::screenRemoved, this, [this] {
+        stop();
+        m_wallpaperReload.start();
+    });
+    connect(effects, &EffectsHandler::screenAdded, this, [this, watchOutput](LogicalOutput *output) {
+        stop();
+        watchOutput(output);
+        m_wallpaperReload.start();
     });
     for (auto *output : effects->screens()) {
-        connect(output, &LogicalOutput::geometryChanged, this, &HorizonEffect::stop);
-        connect(output, &LogicalOutput::scaleChanged, this, &HorizonEffect::stop);
+        watchOutput(output);
     }
+    m_wallpaperReload.start();
     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
         QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
         QStringLiteral("PrepareForSleep"), this, SLOT(prepareForSleep(bool)));
@@ -77,9 +212,14 @@ HorizonEffect::HorizonEffect()
 
 HorizonEffect::~HorizonEffect()
 {
+    selectGreeterShell(false);
     QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/HorizonLock"));
+    // No decoder code may run after the plugin is gone.
+    m_decodePool.clear();
+    m_decodePool.waitForDone();
     stop();
     effects->makeOpenGLContextCurrent();
+    m_wallpaper.reset();
     m_blurShader.reset();
     m_compositeShader.reset();
 }
@@ -92,6 +232,8 @@ bool HorizonEffect::supported()
 
 bool HorizonEffect::isActive() const { return (m_phase != Phase::Idle || !m_capturePath.isEmpty()) && !m_capturing; }
 bool HorizonEffect::blocksDirectScanout() const { return isActive(); }
+bool HorizonEffect::wallpaperReady() const { return m_wallpaper && m_textureSource == m_wallpaperSource; }
+qulonglong HorizonEffect::libraryInode() const { return s_libraryInode; }
 
 QString HorizonEffect::phase() const
 {
@@ -108,6 +250,96 @@ void HorizonEffect::reportError(const QString &message)
 {
     m_lastError = message;
     qCWarning(horizonLog) << message;
+}
+
+HorizonEffect::WallpaperSource HorizonEffect::currentWallpaper() const
+{
+    WallpaperSource source;
+    for (auto *output : effects->screens()) {
+        source.target = source.target.expandedTo((output->geometryF().size() * output->scale()).toSize());
+    }
+    // The greeter shows KDE's lock screen wallpaper. Only still images can be
+    // matched here; other wallpaper plugins keep the horizon background.
+    const KConfig config(QStringLiteral("kscreenlockerrc"));
+    const KConfigGroup greeter = config.group(QStringLiteral("Greeter"));
+    const QString plugin = greeter.readEntry("WallpaperPlugin", QStringLiteral("org.kde.image"));
+    if (plugin != QLatin1String("org.kde.image")) return source;
+    const KConfigGroup general = greeter.group(QStringLiteral("Wallpaper")).group(plugin).group(QStringLiteral("General"));
+    const QString image = general.readEntry("Image", QString());
+    if (image.isEmpty()) return source;
+    const QUrl url = image.startsWith(QLatin1Char('/')) ? QUrl::fromLocalFile(image) : QUrl(image);
+    if (!url.isLocalFile()) return source;
+    QString path = url.toLocalFile();
+    if (QFileInfo(path).isDir()) {
+        path = packageImage(QDir(path), source.target, prefersDarkImages(url.fragment()));
+    }
+    const QFileInfo file(path);
+    if (path.isEmpty() || !file.isFile() || !file.isReadable()) return source;
+    source.path = file.absoluteFilePath();
+    source.stretch = general.readEntry("FillMode", 2) == 0;
+    source.modified = file.lastModified();
+    source.bytes = file.size();
+    return source;
+}
+
+HorizonEffect::DecodedWallpaper HorizonEffect::decodeWallpaper(const WallpaperSource &source)
+{
+    // Runs on the decoder thread. Keep no more pixels than the largest output shows.
+    const QSize target = source.target.isEmpty() ? QSize(3840, 2160) : source.target;
+    auto coverScale = [&target](const QSize &size) {
+        return std::max(double(target.width()) / size.width(), double(target.height()) / size.height());
+    };
+    QImageReader reader(source.path);
+    reader.setAutoTransform(true);
+    const QSize stored = reader.size();
+    if (stored.isValid() && !stored.isEmpty() && reader.transformation() == QImageIOHandler::TransformationNone) {
+        if (const double scale = coverScale(stored); scale < 1) {
+            reader.setScaledSize((QSizeF(stored) * scale).toSize().expandedTo(QSize(1, 1)));
+        }
+    }
+    QImage image = reader.read();
+    if (image.isNull()) return {source, {}};
+    if (const double scale = coverScale(image.size()); scale < 1) {
+        image = image.scaled((QSizeF(image.size()) * scale).toSize().expandedTo(QSize(1, 1)), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    return {source, image.convertToFormat(QImage::Format_RGBA8888_Premultiplied)};
+}
+
+void HorizonEffect::reloadWallpaper()
+{
+    const WallpaperSource source = currentWallpaper();
+    if (source == m_wallpaperSource && (wallpaperReady() || m_decodeWatcher.isRunning())) return;
+    m_wallpaperSource = source;
+    if (source.path.isEmpty()) {
+        if (m_wallpaper && effects->makeOpenGLContextCurrent()) {
+            m_wallpaper.reset();
+            m_textureSource = {};
+        }
+        return;
+    }
+    m_decodeWatcher.setFuture(QtConcurrent::run(&m_decodePool, &HorizonEffect::decodeWallpaper, source));
+}
+
+void HorizonEffect::wallpaperDecoded()
+{
+    const DecodedWallpaper decoded = m_decodeWatcher.result();
+    // A newer configuration superseded this image.
+    if (!(decoded.source == m_wallpaperSource)) return;
+    if (decoded.image.isNull()) {
+        qCWarning(horizonLog) << "Cannot read the lock screen wallpaper" << decoded.source.path;
+        return;
+    }
+    if (!effects->makeOpenGLContextCurrent()) return;
+    auto texture = GLTexture::upload(decoded.image);
+    if (!texture) {
+        qCWarning(horizonLog) << "Cannot upload the lock screen wallpaper";
+        return;
+    }
+    texture->setFilter(GL_LINEAR);
+    texture->setWrapMode(GL_CLAMP_TO_EDGE);
+    m_wallpaper = std::move(texture);
+    m_textureSource = decoded.source;
+    qCInfo(horizonLog) << "Lock screen wallpaper ready" << decoded.image.size();
 }
 
 bool HorizonEffect::loadShaders()
@@ -151,19 +383,18 @@ bool HorizonEffect::captureDesktop()
     if (!sessionUnlocked()) return false;
     if (!effects->makeOpenGLContextCurrent() || !loadShaders()) return false;
     clearFrames();
+    // While capturing, this effect is inactive and so absent from the effect chain.
     m_capturing = true;
-    auto *scene = kwinApp()->scene();
     for (auto *output : effects->screens()) {
         auto frame = allocateFrame(output);
         if (!frame) continue;
         RenderTarget target(frame->sourceFbo.get(), ColorDescription::sRGB);
-        RenderViewport viewport(frame->geometry, frame->scale, target, QPoint());
-        scene->renderer()->beginFrame(target, viewport);
-        glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        scene->renderer()->renderItem(target, viewport, scene->containerItem(),
-            Scene::PAINT_WINDOW_TRANSFORMED, Region::infinite(), WindowPaintData{}, {}, {});
-        scene->renderer()->endFrame();
+        SnapshotView view(effects->scene(), output);
+        view.setViewport(frame->geometry);
+        view.setScale(frame->scale);
+        view.prePaint();
+        view.paint(target, QPoint(), Region(Rect(QPoint(), frame->source->size())));
+        view.postPaint();
         m_frames.emplace(output, std::move(frame));
     }
     m_capturing = false;
@@ -190,6 +421,8 @@ void HorizonEffect::beginLock()
     stop();
     if (m_sleeping || !supported() || effects->hasActiveFullScreenEffect()) return;
     m_lastError.clear();
+    // Catch a missed configuration change. A stale image is not shown meanwhile.
+    if (!(currentWallpaper() == m_wallpaperSource)) reloadWallpaper();
     if (captureDesktop()) start(Phase::Locking, std::clamp(int(animationTime(std::chrono::milliseconds(950)).count()), 0, 950));
 }
 
@@ -200,8 +433,17 @@ void HorizonEffect::beginUnlock()
     stop();
     m_preview = wasPreview;
     if (m_sleeping || !supported() || !effects->makeOpenGLContextCurrent() || !loadShaders()) return;
-    // Capture the desktop only in the next paint, after KDE has restored visibility.
+    // The overlay covers the screen at once. KDE emits unlocked before it makes
+    // windows visible again, so capture the desktop after control returns to
+    // the event loop.
     start(Phase::Unlocking, int(animationTime(std::chrono::milliseconds(750)).count()));
+    QMetaObject::invokeMethod(this, &HorizonEffect::captureUnlock, Qt::QueuedConnection);
+}
+
+void HorizonEffect::captureUnlock()
+{
+    if (m_phase != Phase::Unlocking || !m_frames.empty()) return;
+    if (!captureDesktop()) stop();
 }
 
 bool HorizonEffect::preview()
@@ -229,6 +471,15 @@ bool HorizonEffect::captureOutputFrame(const QString &path, int index)
     m_captureOutput = effects->screens().at(index)->name();
     effects->addRepaintFull();
     return true;
+}
+
+bool HorizonEffect::saveSnapshot(const QString &path, int index)
+{
+    if (qEnvironmentVariableIntValue("HORIZON_LOCK_TEST_MODE") != 1 || path.isEmpty()
+        || index < 0 || index >= effects->screens().size()) return false;
+    const auto it = m_frames.find(effects->screens().at(index));
+    if (it == m_frames.end() || !effects->makeOpenGLContextCurrent()) return false;
+    return it->second->source->toImage().flipped(Qt::Vertical).save(path);
 }
 
 void HorizonEffect::prepareForSleep(bool sleeping)
@@ -321,25 +572,11 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
         m_capturePath.clear();
     };
     if (m_phase == Phase::Idle || !m_compositeShader) { saveCapture(); return; }
-    const float p = progress();
     auto it = m_frames.find(output);
-    if (m_phase == Phase::Unlocking && it == m_frames.end()) {
-        auto frame = allocateFrame(output);
-        if (!frame) { reportError(QStringLiteral("Unlock texture allocation failed")); return; }
-        // Direct item rendering converts to sRGB and avoids retaining greeter/password pixels.
-        RenderTarget snapshotTarget(frame->sourceFbo.get(), ColorDescription::sRGB);
-        RenderViewport snapshotViewport(frame->geometry, frame->scale, snapshotTarget, QPoint());
-        auto *renderer = kwinApp()->scene()->renderer();
-        GLFramebuffer::pushFramebuffer(frame->sourceFbo.get());
-        glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        renderer->renderItem(snapshotTarget, snapshotViewport, kwinApp()->scene()->containerItem(),
-            Scene::PAINT_WINDOW_TRANSFORMED, Region::infinite(), WindowPaintData{}, {}, {});
-        GLFramebuffer::popFramebuffer();
-        it = m_frames.emplace(output, std::move(frame)).first;
-    }
-    if (it == m_frames.end() && m_phase != Phase::Holding) return;
-    // Hold needs a quad but retains no desktop source. A tiny neutral texture suffices.
+    if (it == m_frames.end() && m_phase == Phase::Locking) return;
+    // Hold, and unlock until its capture arrives, show only the background. A
+    // tiny texture fills the unused desktop samplers.
+    const float p = it == m_frames.end() ? 1.0f : progress();
     std::unique_ptr<GLTexture> empty;
     GLTexture *source;
     GLTexture *blurred;
@@ -353,22 +590,45 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
         blurred = it->second->blurred.get();
     }
 
+    // Crop the wallpaper to this output as Plasma's image wallpaper does.
+    const bool wallpaper = wallpaperReady();
+    const RectF geometry = output->geometryF();
+    QVector4D wallpaperRect(0, 0, 1, 1);
+    if (wallpaper && !m_textureSource.stretch) {
+        const float outputAspect = geometry.width() / geometry.height();
+        const float imageAspect = float(m_wallpaper->size().width()) / m_wallpaper->size().height();
+        if (imageAspect > outputAspect) {
+            const float width = outputAspect / imageAspect;
+            wallpaperRect = QVector4D((1 - width) / 2, 0, width, 1);
+        } else {
+            const float height = imageAspect / outputAspect;
+            wallpaperRect = QVector4D(0, (1 - height) / 2, 1, height);
+        }
+    }
+
     ShaderBinder binder(m_compositeShader.get());
     auto matrix = viewport.projectionMatrix();
     // The viewport's projection uses global scaled coordinates, not local pixels.
-    const auto device = output->geometryF().scaled(viewport.scale());
+    const auto device = geometry.scaled(viewport.scale());
     matrix.translate(device.x(), device.y());
     m_compositeShader->setUniform("modelViewProjectionMatrix", matrix);
     m_compositeShader->setUniform("sampler", 0);
     m_compositeShader->setUniform("blurredSampler", 1);
+    m_compositeShader->setUniform("wallpaperSampler", 2);
+    m_compositeShader->setUniform("wallpaperEnabled", wallpaper ? 1.0f : 0.0f);
+    m_compositeShader->setUniform("wallpaperRect", wallpaperRect);
     m_compositeShader->setUniform("progress", p);
-    m_compositeShader->setUniform("aspect", float(output->geometryF().width() / output->geometryF().height()));
+    m_compositeShader->setUniform("aspect", float(geometry.width() / geometry.height()));
     const float overlayOpacity = m_phase == Phase::Locking && !m_preview
         ? 1 - std::clamp((p - 0.72f) / 0.28f, 0.0f, 1.0f) : 1;
     m_compositeShader->setUniform("overlayOpacity", overlayOpacity);
     m_compositeShader->setColorspaceUniforms(ColorDescription::sRGB, target.colorDescription(), RenderingIntent::Perceptual);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    if (wallpaper) {
+        glActiveTexture(GL_TEXTURE2);
+        m_wallpaper->bind();
+    }
     glActiveTexture(GL_TEXTURE1);
     blurred->bind();
     glActiveTexture(GL_TEXTURE0);
@@ -377,6 +637,10 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
     source->unbind();
     glActiveTexture(GL_TEXTURE1);
     blurred->unbind();
+    if (wallpaper) {
+        glActiveTexture(GL_TEXTURE2);
+        m_wallpaper->unbind();
+    }
     glActiveTexture(GL_TEXTURE0);
     glDisable(GL_BLEND);
     saveCapture();

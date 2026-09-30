@@ -1,6 +1,9 @@
 """Exercise persisted configuration rollback without calling the real KWin bus."""
 import importlib.util
 from pathlib import Path
+import contextlib
+import io
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,7 +20,7 @@ class InstallationTest(unittest.TestCase):
         root = Path(self.temporary.name)
         values = {"CONFIG": root / "config", "STATE": root / "state", "SHELL": root / "data/shell",
                   "PLUGIN": root / "lib/horizonlock.so", "RECORD": root / "state/activation.json",
-                  "MANIFEST": root / "state/installed.json"}
+                  "MANIFEST": root / "state/installed.json", "WALLPAPERS": root / "data/horizon-lock"}
         for name, value in values.items():
             patcher = patch.object(manage, name, value)
             patcher.start()
@@ -30,6 +33,7 @@ class InstallationTest(unittest.TestCase):
         self.effect_loaded = False
         self.fail_load = False
         self.version = "6.7.0"
+        self.loaded_inode = manage.PLUGIN.stat().st_ino
         original_run = manage.run
 
         def isolated_run(*args):
@@ -38,6 +42,10 @@ class InstallationTest(unittest.TestCase):
                     return "KWin version: " + self.version
                 if args[-1] == "org.freedesktop.ScreenSaver.GetActive":
                     return "false"
+                if args[-1] == "libraryInode":
+                    if self.loaded_inode is None:
+                        raise subprocess.CalledProcessError(1, args)
+                    return str(self.loaded_inode)
                 self.fail("Unexpected D-Bus call")
             return original_run(*args)
 
@@ -57,39 +65,52 @@ class InstallationTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_restore_absent_overrides_preserves_other_settings(self):
+    def test_activation_leaves_the_desktop_shell_alone(self):
         (manage.CONFIG / "plasmashellrc").write_text("[Other]\nKeep=hello\n")
         manage.activate()
         self.assertTrue(self.effect_loaded)
         self.assertEqual(manage.RECORD.stat().st_mode & 0o777, 0o600)
+        # The effect selects the greeter's shell; plasmashell's setting stays unset.
+        self.assertIsNone(manage.read_entry("plasmashellrc", "Shell", "ShellPackage"))
         manage.restore()
         self.assertFalse(self.effect_loaded)
-        self.assertIsNone(manage.read_entry("plasmashellrc", "Shell", "ShellPackage"))
         self.assertIsNone(manage.read_entry("kwinrc", "Plugins", "horizonlockEnabled"))
         self.assertEqual(manage.read_entry("plasmashellrc", "Other", "Keep"), "hello")
         self.assertFalse(manage.RECORD.exists())
 
-    def test_restore_existing_values(self):
+    def test_refuse_a_selected_desktop_shell(self):
         manage.write_entry("plasmashellrc", "Shell", "ShellPackage", "org.example.existing")
+        with self.assertRaisesRegex(RuntimeError, "desktop and the lock screen"):
+            manage.activate()
+        self.assertFalse(manage.RECORD.exists())
+        self.assertFalse(self.effect_loaded)
+
+    def test_restore_existing_values(self):
         manage.write_entry("kwinrc", "Plugins", "horizonlockEnabled", "false")
         manage.activate()
         manage.restore()
-        self.assertEqual(manage.read_entry("plasmashellrc", "Shell", "ShellPackage"), "org.example.existing")
         self.assertEqual(manage.read_entry("kwinrc", "Plugins", "horizonlockEnabled"), "false")
+
+    def test_restore_an_earlier_shell_package_activation(self):
+        manage.write_entry("plasmashellrc", "Shell", "ShellPackage", "org.rtx.horizon")
+        manage.save_json(manage.RECORD, {"was_loaded": False, "entries": [
+            {"file": "plasmashellrc", "group": "Shell", "key": "ShellPackage", "before": None, "applied": "org.rtx.horizon"}]})
+        manage.restore()
+        self.assertIsNone(manage.read_entry("plasmashellrc", "Shell", "ShellPackage"))
+        self.assertFalse(manage.RECORD.exists())
 
     def test_load_failure_rolls_back(self):
         self.fail_load = True
         with self.assertRaisesRegex(RuntimeError, "could not load"):
             manage.activate()
         self.assertFalse(manage.RECORD.exists())
-        self.assertIsNone(manage.read_entry("plasmashellrc", "Shell", "ShellPackage"))
 
     def test_preserve_later_user_change(self):
         manage.activate()
-        manage.write_entry("plasmashellrc", "Shell", "ShellPackage", "org.example.changed")
+        manage.write_entry("kwinrc", "Plugins", "horizonlockEnabled", "false")
         with self.assertRaisesRegex(RuntimeError, "Preserved settings"):
             manage.restore()
-        self.assertEqual(manage.read_entry("plasmashellrc", "Shell", "ShellPackage"), "org.example.changed")
+        self.assertEqual(manage.read_entry("kwinrc", "Plugins", "horizonlockEnabled"), "false")
         self.assertTrue(manage.RECORD.exists())
         self.assertFalse(self.effect_loaded)
 
@@ -99,6 +120,46 @@ class InstallationTest(unittest.TestCase):
             manage.activate()
         self.assertFalse(manage.RECORD.exists())
         self.assertFalse(self.effect_loaded)
+
+    def test_activate_reports_effect_code_kwin_kept(self):
+        for inode, current in ((manage.PLUGIN.stat().st_ino, True), (manage.PLUGIN.stat().st_ino + 1, False), (None, False)):
+            self.loaded_inode = inode
+            self.assertEqual(manage.effect_current(), current)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            manage.activate()
+        self.assertIn("log out and back in", output.getvalue().lower())
+
+    def test_wallpaper_is_copied_and_configured(self):
+        (manage.CONFIG / "kscreenlockerrc").write_text("[Daemon]\nTimeout=10\n")
+        first = Path(self.temporary.name) / "first.JPG"
+        first.write_bytes(b"first image")
+        manage.set_wallpaper(first)
+        copy = manage.WALLPAPERS / next(manage.WALLPAPERS.glob("wallpaper-*")).name
+        self.assertEqual(copy.suffix, ".jpg")
+        self.assertEqual(copy.read_bytes(), b"first image")
+        self.assertEqual(manage.lock_wallpaper(), copy.as_uri())
+        self.assertEqual(manage.run("kreadconfig6", "--file", manage.CONFIG / "kscreenlockerrc", *manage.WALLPAPER_GROUPS, "--key", "PreviewImage"), copy.as_uri())
+        self.assertEqual(manage.run("kreadconfig6", "--file", manage.CONFIG / "kscreenlockerrc", "--group", "Daemon", "--key", "Timeout"), "10")
+        # A new wallpaper replaces the previous copy.
+        second = Path(self.temporary.name) / "second.png"
+        second.write_bytes(b"second image")
+        manage.set_wallpaper(second)
+        self.assertFalse(copy.exists())
+        self.assertEqual([path.read_bytes() for path in manage.WALLPAPERS.glob("wallpaper-*")], [b"second image"])
+
+    def test_wallpaper_rejects_non_images(self):
+        document = Path(self.temporary.name) / "notes.txt"
+        document.write_text("text")
+        with self.assertRaisesRegex(RuntimeError, "image type"):
+            manage.set_wallpaper(document)
+        with self.assertRaisesRegex(RuntimeError, "Not a file"):
+            manage.set_wallpaper(Path(self.temporary.name) / "missing.png")
+        self.assertIsNone(manage.lock_wallpaper())
+
+    def test_other_wallpaper_plugins_are_reported(self):
+        (manage.CONFIG / "kscreenlockerrc").write_text("[Greeter]\nWallpaperPlugin=org.kde.slideshow\n")
+        self.assertEqual(manage.lock_wallpaper(), "(org.kde.slideshow)")
 
 
 if __name__ == "__main__":

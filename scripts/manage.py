@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Install, explicitly activate, and restore Horizon's user-local integration."""
+"""Install, explicitly activate, and restore Horizon's user-local integration,
+and set the lock screen wallpaper."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,8 +22,14 @@ PLUGIN = HOME / ".local/lib/qt6/plugins/kwin/effects/plugins/horizonlock.so"
 RECORD = STATE / "activation.json"
 MANIFEST = STATE / "installed.json"
 QDBUS = "/usr/lib/qt6/bin/qdbus"
-ENTRIES = [("plasmashellrc", "Shell", "ShellPackage", "org.rtx.horizon"),
-           ("kwinrc", "Plugins", "horizonlockEnabled", "true")]
+# The loaded effect selects Horizon's shell package for the lock screen greeter
+# alone. Never set plasmashellrc's ShellPackage: plasmashell reads it as well and
+# would switch the desktop shell and its layout.
+ENTRIES = [("kwinrc", "Plugins", "horizonlockEnabled", "true")]
+# KDE's lock screen wallpaper setting, which the greeter and the transition show.
+WALLPAPERS = DATA / "horizon-lock"
+WALLPAPER_GROUPS = ["--group", "Greeter", "--group", "Wallpaper", "--group", "org.kde.image", "--group", "General"]
+IMAGE_TYPES = {".avif", ".bmp", ".gif", ".heic", ".heif", ".jpeg", ".jpg", ".jxl", ".png", ".svg", ".svgz", ".tif", ".tiff", ".webp"}
 
 
 def run(*args):
@@ -34,6 +42,17 @@ def bus(method, *args):
 
 def loaded():
     return "horizonlock" in bus("org.freedesktop.DBus.Properties.Get", "org.kde.kwin.Effects", "loadedEffects").splitlines()
+
+
+def effect_current():
+    """Whether the loaded effect is the installed file. KWin never unloads an
+    effect's code, so a reinstalled effect runs only in a new session."""
+    try:
+        inode = run(QDBUS, "org.kde.KWin", "/HorizonLock", "org.freedesktop.DBus.Properties.Get",
+                    "org.kde.HorizonLock", "libraryInode")
+    except subprocess.SubprocessError:
+        return False  # Builds before 0.3 lack the property.
+    return inode.isdigit() and PLUGIN.exists() and int(inode) == PLUGIN.stat().st_ino
 
 
 def save_json(path, data):
@@ -73,6 +92,48 @@ def write_entry(file, group, key, value):
         raise RuntimeError(f"KConfig did not update {file}/{group}/{key}")
 
 
+def lock_wallpaper():
+    """The lock screen image, or the wallpaper plugin in parentheses if it is not an image."""
+    path = CONFIG / "kscreenlockerrc"
+    plugin = run("kreadconfig6", "--file", path, "--group", "Greeter", "--key", "WallpaperPlugin", "--default", "org.kde.image")
+    if plugin != "org.kde.image":
+        return f"({plugin})"
+    return run("kreadconfig6", "--file", path, *WALLPAPER_GROUPS, "--key", "Image") or None
+
+
+def set_wallpaper(image):
+    source = Path(image).expanduser().resolve()
+    if not source.is_file():
+        raise RuntimeError(f"Not a file: {source}")
+    if source.suffix.lower() not in IMAGE_TYPES:
+        raise RuntimeError(f"Not a supported image type: {source.name}")
+    # Keep a copy, so the lock screen does not depend on removable or network storage.
+    with source.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()[:16]
+    WALLPAPERS.mkdir(parents=True, exist_ok=True)
+    target = WALLPAPERS / f"wallpaper-{digest}{source.suffix.lower()}"
+    if not target.exists():
+        with tempfile.NamedTemporaryFile(dir=WALLPAPERS, prefix=".wallpaper-", delete=False) as stream:
+            temporary = Path(stream.name)
+        try:
+            shutil.copyfile(source, temporary)
+            temporary.chmod(0o644)
+            temporary.replace(target)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    path = CONFIG / "kscreenlockerrc"
+    run("kwriteconfig6", "--file", path, "--group", "Greeter", "--key", "WallpaperPlugin", "org.kde.image")
+    for key in ("Image", "PreviewImage"):
+        run("kwriteconfig6", "--file", path, *WALLPAPER_GROUPS, "--key", key, target.as_uri())
+    if lock_wallpaper() != target.as_uri():
+        raise RuntimeError("KConfig did not update the lock screen wallpaper")
+    for previous in WALLPAPERS.glob("wallpaper-*"):
+        if previous != target:
+            previous.unlink()
+    print(f"Lock screen wallpaper: {target}\nThe next lock shows it. System Settings > Screen Locking > Appearance edits the same setting.")
+
+
 def install(build):
     sources = [(build / "shell", SHELL),
                (build / "plugins/kwin/effects/plugins/horizonlock.so", PLUGIN)]
@@ -80,8 +141,9 @@ def install(build):
     for source, _ in sources:
         if not source.exists():
             raise RuntimeError(f"Build first; missing {source}")
-    if not (build / "shell/contents/lockscreen/horizon.frag.qsb").is_file():
-        raise RuntimeError("The greeter's compiled shader is missing; build horizon-shell first")
+    for shader in ("horizon.frag.qsb", "glass.frag.qsb", "glass-text.frag.qsb"):
+        if not (build / "shell/contents/lockscreen" / shader).is_file():
+            raise RuntimeError("The greeter's compiled shaders are missing; build horizon-shell first")
     if PLUGIN.exists() and loaded():
         raise RuntimeError("Restore first: the loaded native plugin cannot be replaced")
     backup = STATE / ("install-backup-" + str(time.time_ns()))
@@ -129,7 +191,7 @@ def restore():
     if conflicts:
         raise RuntimeError("Preserved settings changed after activation; activation record retained: " + ", ".join(conflicts))
     RECORD.unlink()
-    print("Previous shell and effect settings restored. Horizon files remain installed but inactive.")
+    print("Previous lock screen and effect settings restored. Horizon files remain installed but inactive.")
 
 
 def activate():
@@ -144,6 +206,10 @@ def activate():
         raise RuntimeError("KWin version differs from the installed build; rebuild and reinstall first")
     if run(QDBUS, "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver.GetActive") != "false":
         raise RuntimeError("Activate only from an unlocked session")
+    shell = read_entry("plasmashellrc", "Shell", "ShellPackage")
+    if shell is not None:
+        raise RuntimeError(f"plasmashellrc selects the shell package '{shell}' for the desktop and the lock screen alike; "
+                           "Horizon can change only the lock screen's while that is unset")
     record = {"was_loaded": loaded(), "entries": [
         {"file": file, "group": group, "key": key, "before": read_entry(file, group, key), "applied": value}
         for file, group, key, value in ENTRIES]}
@@ -158,7 +224,11 @@ def activate():
     except Exception:
         restore()
         raise
-    print("Horizon is active for the next lock. No lock was triggered.\nRestore with: python3 scripts/manage.py restore")
+    print("Horizon is active for the next lock. No lock was triggered, and the desktop shell is unchanged.\n"
+          "Restore with: python3 scripts/manage.py restore")
+    if not effect_current():
+        print("KWin still runs an earlier Horizon effect: it never unloads an effect's code. Log out and back in "
+              "for the current lock screen and transition.")
 
 
 def status():
@@ -167,19 +237,26 @@ def status():
     except subprocess.SubprocessError:
         active = "KWin unavailable"
     print(json.dumps({"shell_installed": SHELL.is_dir(), "effect_installed": PLUGIN.is_file(),
-                      "effect_loaded": active, "activation_record": RECORD.exists(),
-                      "shell_override": read_entry("plasmashellrc", "Shell", "ShellPackage"),
-                      "effect_override": read_entry("kwinrc", "Plugins", "horizonlockEnabled")}, indent=2))
+                      "effect_loaded": active, "effect_current": effect_current() if active is True else None,
+                      "activation_record": RECORD.exists(),
+                      "desktop_shell_override": read_entry("plasmashellrc", "Shell", "ShellPackage"),
+                      "effect_override": read_entry("kwinrc", "Plugins", "horizonlockEnabled"),
+                      "lock_wallpaper": lock_wallpaper()}, indent=2))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "status", "activate", "restore"))
+    parser.add_argument("action", choices=("install", "status", "activate", "restore", "wallpaper"))
+    parser.add_argument("image", nargs="?", help="wallpaper: the image to show; omit it to print the current one")
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     args = parser.parse_args()
+    if args.image and args.action != "wallpaper":
+        parser.error("only the wallpaper action takes an image")
     try:
         if args.action == "install":
             install(args.build.resolve())
+        elif args.action == "wallpaper":
+            set_wallpaper(args.image) if args.image else print(lock_wallpaper() or "(Plasma's default wallpaper)")
         else:
             {"status": status, "activate": activate, "restore": restore}[args.action]()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
