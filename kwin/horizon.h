@@ -50,6 +50,8 @@ public Q_SLOTS:
     // The lock entry alone, as a real lock runs it, fading into what is on screen.
     bool previewEntry();
     void cancelPreview();
+    // Holds a preview lock at a fixed progress, from 0 to 1, until it is cancelled.
+    bool pinPreview(double progress);
     bool captureNextFrame(const QString &path);
     bool captureOutputFrame(const QString &path, int index);
     bool saveSnapshot(const QString &path, int index);
@@ -84,7 +86,7 @@ private:
     void finish();
     void clearFrames();
     void stop();
-    void blur(Frame &frame, float progress);
+    bool buildLevels(Frame &frame);
     float progress() const;
     qint64 fadeStart(LogicalOutput *output) const;
     qint64 fadeLength() const;
@@ -98,6 +100,7 @@ private:
     // When, in m_clock time, the lock screen greeter first covered each output.
     std::map<LogicalOutput *, qint64> m_greeterShown;
     std::unique_ptr<GLShader> m_blurShader;
+    std::unique_ptr<GLShader> m_downsampleShader;
     std::unique_ptr<GLShader> m_compositeShader;
     std::unique_ptr<GLTexture> m_wallpaper;
     // The configured image, and the image the texture was decoded from.
@@ -113,6 +116,8 @@ private:
     int m_duration = 950;
     int m_completed = 0;
     bool m_preview = false;
+    // A preview's progress while pinned, or negative.
+    float m_pinned = -1;
     bool m_sleeping = false;
     bool m_capturing = false;
     QString m_lastError;

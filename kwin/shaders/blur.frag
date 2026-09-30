@@ -1,5 +1,7 @@
 #version 140
 // SPDX-License-Identifier: GPL-2.0-or-later
+// One axis of a Gaussian blur with a deviation of about 1.7 texels: nine taps,
+// read in five bilinear fetches. `direction` is one texel along the axis.
 uniform sampler2D sampler;
 uniform vec2 direction;
 in vec2 sourceUv;

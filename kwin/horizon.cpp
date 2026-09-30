@@ -49,13 +49,19 @@ struct HorizonEffect::Frame {
     RectF geometry;
     qreal scale = 1;
     std::unique_ptr<GLTexture> source;
-    std::unique_ptr<GLTexture> horizontal;
-    std::unique_ptr<GLTexture> blurred;
+    // The snapshot blurred ever more, each level half the size of the one
+    // before; see buildLevels().
+    std::vector<std::unique_ptr<GLTexture>> levels;
     // Framebuffers must be destroyed before their attachments.
     std::unique_ptr<GLFramebuffer> sourceFbo;
-    std::unique_ptr<GLFramebuffer> horizontalFbo;
-    std::unique_ptr<GLFramebuffer> blurredFbo;
 };
+
+// How many blurred levels a snapshot gets, and the deviation of the first in
+// device pixels; each doubles it. It follows from the passes: every halving
+// adds a variance of 0.75 of its input texels, each level's blur 2.85 of its
+// own, and bicubic reading a third of one.
+static constexpr int s_levelCount = 5;
+static constexpr float s_firstLevelSigma = 3.7f;
 
 // An offscreen view of one output. Painting it runs KWin's complete effect
 // chain, as KWin's own screen transform effect does, so blur and other window
@@ -250,6 +256,7 @@ HorizonEffect::~HorizonEffect()
     effects->makeOpenGLContextCurrent();
     m_wallpaper.reset();
     m_blurShader.reset();
+    m_downsampleShader.reset();
     m_compositeShader.reset();
 }
 
@@ -373,11 +380,12 @@ void HorizonEffect::wallpaperDecoded()
 
 bool HorizonEffect::loadShaders()
 {
-    if (m_compositeShader && m_blurShader) return true;
+    if (m_compositeShader && m_blurShader && m_downsampleShader) return true;
     const auto vertex = resource(":/horizon-native/shaders/quad.vert");
     m_blurShader = ShaderManager::instance()->loadShaderFromCode(vertex, resource(":/horizon-native/shaders/blur.frag"));
+    m_downsampleShader = ShaderManager::instance()->loadShaderFromCode(vertex, resource(":/horizon-native/shaders/downsample.frag"));
     m_compositeShader = ShaderManager::instance()->loadShaderFromCode(vertex, resource(":/horizon-native/shaders/composite.frag"));
-    if (!m_blurShader || !m_compositeShader) {
+    if (!m_blurShader || !m_downsampleShader || !m_compositeShader) {
         reportError(QStringLiteral("Cannot compile native shaders"));
         return false;
     }
@@ -391,19 +399,12 @@ std::unique_ptr<HorizonEffect::Frame> HorizonEffect::allocateFrame(LogicalOutput
     frame->scale = output->scale();
     const QSize size = (frame->geometry.size() * frame->scale).toSize();
     if (size.isEmpty()) return nullptr;
-    const QSize half(std::max(1, size.width() / 2), std::max(1, size.height() / 2));
     frame->source = GLTexture::allocate(GL_RGBA8, size);
-    frame->horizontal = GLTexture::allocate(GL_RGBA8, half);
-    frame->blurred = GLTexture::allocate(GL_RGBA8, half);
-    if (!frame->source || !frame->horizontal || !frame->blurred) return nullptr;
-    for (auto *texture : {frame->source.get(), frame->horizontal.get(), frame->blurred.get()}) {
-        texture->setFilter(GL_LINEAR);
-        texture->setWrapMode(GL_CLAMP_TO_EDGE);
-    }
+    if (!frame->source) return nullptr;
+    frame->source->setFilter(GL_LINEAR);
+    frame->source->setWrapMode(GL_CLAMP_TO_EDGE);
     frame->sourceFbo = std::make_unique<GLFramebuffer>(frame->source.get());
-    frame->horizontalFbo = std::make_unique<GLFramebuffer>(frame->horizontal.get());
-    frame->blurredFbo = std::make_unique<GLFramebuffer>(frame->blurred.get());
-    if (!frame->sourceFbo->valid() || !frame->horizontalFbo->valid() || !frame->blurredFbo->valid()) return nullptr;
+    if (!frame->sourceFbo->valid()) return nullptr;
     return frame;
 }
 
@@ -424,6 +425,7 @@ bool HorizonEffect::captureDesktop()
         view.prePaint();
         view.paint(target, QPoint(), Region(Rect(QPoint(), frame->source->size())));
         view.postPaint();
+        if (!buildLevels(*frame)) continue;
         m_frames.emplace(output, std::move(frame));
     }
     m_capturing = false;
@@ -501,6 +503,15 @@ bool HorizonEffect::previewEntry()
 
 void HorizonEffect::cancelPreview() { if (m_preview) stop(); }
 
+bool HorizonEffect::pinPreview(double progress)
+{
+    if (qEnvironmentVariableIntValue("HORIZON_LOCK_TEST_MODE") != 1 || !m_preview || m_phase != Phase::Locking) return false;
+    m_pinned = std::clamp(float(progress), 0.0f, 1.0f);
+    m_deadline.stop();
+    effects->addRepaintFull();
+    return true;
+}
+
 bool HorizonEffect::captureNextFrame(const QString &path)
 {
     return captureOutputFrame(path, 0);
@@ -543,6 +554,7 @@ void HorizonEffect::stop()
     m_deadline.stop();
     m_phase = Phase::Idle;
     m_preview = false;
+    m_pinned = -1;
     m_greeterShown.clear();
     clearFrames();
     effects->addRepaintFull();
@@ -575,6 +587,7 @@ void HorizonEffect::finish()
 float HorizonEffect::progress() const
 {
     if (m_phase == Phase::Holding) return 1;
+    if (m_pinned >= 0 && m_phase == Phase::Locking) return m_pinned;
     const float t = std::clamp(float(m_clock.elapsed()) / std::max(1, m_duration), 0.0f, 1.0f);
     const float eased = t < 0.5f ? 4 * t * t * t : 1 - std::pow(-2 * t + 2, 3) / 2;
     return m_phase == Phase::Unlocking ? 1 - eased : eased;
@@ -622,26 +635,65 @@ void HorizonEffect::prePaintScreen(ScreenPrePaintData &data)
     effects->prePaintScreen(data);
 }
 
-void HorizonEffect::blur(Frame &frame, float p)
+// A texture to render into, in half floats where the driver allows, so that
+// the widest blurs do not band.
+static std::unique_ptr<GLTexture> allocateTarget(const QSize &size)
 {
-    ShaderBinder binder(m_blurShader.get());
-    m_blurShader->setUniform("sampler", 0);
-    const float radius = 10.0f * p * frame.scale;
-    auto pass = [&](GLTexture *input, GLFramebuffer *target, const QVector2D &direction) {
-        GLFramebuffer::pushFramebuffer(target);
+    for (const GLenum format : {GL_RGBA16F, GL_RGBA8}) {
+        auto texture = GLTexture::allocate(format, size);
+        if (!texture) continue;
+        texture->setFilter(GL_LINEAR);
+        texture->setWrapMode(GL_CLAMP_TO_EDGE);
+        if (GLFramebuffer(texture.get()).valid()) return texture;
+    }
+    return nullptr;
+}
+
+// The snapshot does not change during a transition, so its blurs are made
+// once: each level halves the one before with a tent filter and blurs that
+// with a small Gaussian, in two passes. Every tap lies within a few texels of
+// the next, so even the widest blur is smooth, and each frame only blends the
+// two levels around the blur it wants.
+bool HorizonEffect::buildLevels(Frame &frame)
+{
+    auto pass = [](GLShader *shader, GLTexture *input, GLTexture *output, const char *name, const QVector2D &value) {
+        GLFramebuffer target(output);
+        if (!target.valid()) return false;
+        ShaderBinder binder(shader);
+        GLFramebuffer::pushFramebuffer(&target);
         glDisable(GL_BLEND);
-        RenderTarget renderTarget(target);
-        RenderViewport viewport(RectF(QPointF(), QSizeF(target->size())), 1, renderTarget, QPoint());
-        m_blurShader->setUniform("modelViewProjectionMatrix", viewport.projectionMatrix());
-        m_blurShader->setUniform("direction", direction);
+        RenderTarget renderTarget(&target);
+        RenderViewport viewport(RectF(QPointF(), QSizeF(output->size())), 1, renderTarget, QPoint());
+        shader->setUniform("modelViewProjectionMatrix", viewport.projectionMatrix());
+        shader->setUniform("sampler", 0);
+        shader->setUniform(name, value);
         glActiveTexture(GL_TEXTURE0);
         input->bind();
-        input->render(QSizeF(target->size()));
+        input->render(QSizeF(output->size()));
         input->unbind();
         GLFramebuffer::popFramebuffer();
+        return true;
     };
-    pass(frame.source.get(), frame.horizontalFbo.get(), QVector2D(radius / frame.source->width(), 0));
-    pass(frame.horizontal.get(), frame.blurredFbo.get(), QVector2D(0, radius / frame.source->height()));
+    frame.levels.clear();
+    std::unique_ptr<GLTexture> halved;
+    GLTexture *input = frame.source.get();
+    for (int level = 1; level <= s_levelCount; ++level) {
+        const QSize size(std::max(1, input->width() / 2), std::max(1, input->height() / 2));
+        auto next = allocateTarget(size);
+        auto across = allocateTarget(size);
+        auto blurred = allocateTarget(size);
+        if (!next || !across || !blurred
+            || !pass(m_downsampleShader.get(), input, next.get(), "texel", QVector2D(1.0f / input->width(), 1.0f / input->height()))
+            || !pass(m_blurShader.get(), next.get(), across.get(), "direction", QVector2D(1.0f / size.width(), 0))
+            || !pass(m_blurShader.get(), across.get(), blurred.get(), "direction", QVector2D(0, 1.0f / size.height()))) {
+            frame.levels.clear();
+            return false;
+        }
+        frame.levels.push_back(std::move(blurred));
+        halved = std::move(next);
+        input = halved.get();
+    }
+    return true;
 }
 
 void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport &viewport, int mask, const Region &region, LogicalOutput *output)
@@ -667,15 +719,32 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
     const float p = it == m_frames.end() ? 1.0f : progress();
     std::unique_ptr<GLTexture> empty;
     GLTexture *source;
-    GLTexture *blurred;
+    // The receding desktop's blur grows with the progress, to a deviation of
+    // 24 logical pixels. It blends the two levels around it, or the sharp
+    // snapshot and the first level.
+    GLTexture *lower;
+    GLTexture *upper;
+    float blurMix = 0;
+    bool lowerSharp = false;
     if (it == m_frames.end()) {
         empty = GLTexture::allocate(GL_RGBA8, QSize(1, 1));
         if (!empty) return;
-        source = blurred = empty.get();
+        source = lower = upper = empty.get();
     } else {
-        blur(*it->second, p);
-        source = it->second->source.get();
-        blurred = it->second->blurred.get();
+        const Frame &frame = *it->second;
+        source = frame.source.get();
+        const float sigma = 24.0f * float(frame.scale) * p;
+        if (sigma < s_firstLevelSigma) {
+            lowerSharp = true;
+            lower = upper = frame.levels.front().get();
+            blurMix = sigma / s_firstLevelSigma;
+        } else {
+            const float position = std::min(std::log2(sigma / s_firstLevelSigma), float(s_levelCount - 1));
+            const int index = std::min(int(position), s_levelCount - 2);
+            lower = frame.levels[index].get();
+            upper = frame.levels[index + 1].get();
+            blurMix = position - index;
+        }
     }
 
     // Crop the wallpaper to this output as Plasma's image wallpaper does.
@@ -701,8 +770,11 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
     matrix.translate(device.x(), device.y());
     m_compositeShader->setUniform("modelViewProjectionMatrix", matrix);
     m_compositeShader->setUniform("sampler", 0);
-    m_compositeShader->setUniform("blurredSampler", 1);
-    m_compositeShader->setUniform("wallpaperSampler", 2);
+    m_compositeShader->setUniform("lowerSampler", 1);
+    m_compositeShader->setUniform("upperSampler", 2);
+    m_compositeShader->setUniform("lowerSharp", lowerSharp ? 1.0f : 0.0f);
+    m_compositeShader->setUniform("blurMix", blurMix);
+    m_compositeShader->setUniform("wallpaperSampler", 3);
     m_compositeShader->setUniform("wallpaperEnabled", wallpaper ? 1.0f : 0.0f);
     m_compositeShader->setUniform("wallpaperRect", wallpaperRect);
     m_compositeShader->setUniform("progress", p);
@@ -715,19 +787,23 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (wallpaper) {
-        glActiveTexture(GL_TEXTURE2);
+        glActiveTexture(GL_TEXTURE3);
         m_wallpaper->bind();
     }
+    glActiveTexture(GL_TEXTURE2);
+    upper->bind();
     glActiveTexture(GL_TEXTURE1);
-    blurred->bind();
+    lower->bind();
     glActiveTexture(GL_TEXTURE0);
     source->bind();
     source->render(device.size());
     source->unbind();
     glActiveTexture(GL_TEXTURE1);
-    blurred->unbind();
+    lower->unbind();
+    glActiveTexture(GL_TEXTURE2);
+    upper->unbind();
     if (wallpaper) {
-        glActiveTexture(GL_TEXTURE2);
+        glActiveTexture(GL_TEXTURE3);
         m_wallpaper->unbind();
     }
     glActiveTexture(GL_TEXTURE0);

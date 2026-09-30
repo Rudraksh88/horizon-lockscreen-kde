@@ -22,7 +22,7 @@ set_target_properties(horizonlock PROPERTIES
 set_property(TARGET horizonlock APPEND PROPERTY AUTOMOC_MACRO_NAMES KWIN_EFFECT_FACTORY_SUPPORTED)
 qt_add_resources(horizonlock horizon-native-shaders
     PREFIX /horizon-native
-    FILES shaders/quad.vert shaders/blur.frag shaders/composite.frag
+    FILES shaders/quad.vert shaders/blur.frag shaders/downsample.frag shaders/composite.frag
 )
 
 # Test client for scripts/verify-native.py: a window with KWin blur behind it.
