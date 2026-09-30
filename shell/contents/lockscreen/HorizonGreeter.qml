@@ -15,8 +15,12 @@ Item {
     property Item wallpaperCover: null
     property bool capsLocked: false
     property int failureDelay: 1800
+    // How long a submitted response may go unanswered before the field returns.
+    property int responseTimeout: 5000
     property string message: ""
     property bool submitting: false
+    // Whether PAM has asked a question that the next response answers.
+    property bool promptOpen: false
     property bool confirmUnlock: false
     property bool secretPrompt: true
     property real foregroundOpacity: 0
@@ -69,6 +73,20 @@ Item {
         submitting = true;
         exitAnimation.start();
     }
+    // KScreenLocker ignores this while a conversation is open and during the
+    // grace period after an idle lock, which ends without restarting it. PAM
+    // refuses a new conversation during its failure delay, which the cooldown
+    // waits out.
+    function startAuthentication(): void {
+        if (cooldown.running || exiting || confirmUnlock || authentication.unlocked) return;
+        authentication.startAuthenticating();
+    }
+    function sendResponse(response: string): void {
+        promptOpen = false;
+        held.clear();
+        authentication.respond(response);
+        watchdog.restart();
+    }
     function submit(): void {
         if (submitting || cooldown.running || exiting) return;
         if (confirmUnlock) { beginExit(); return; }
@@ -76,7 +94,12 @@ Item {
         message = "";
         const response = password.text;
         clearSecret();
-        authentication.respond(response);
+        if (promptOpen) { sendResponse(response); return; }
+        // Nothing would receive it: hold it for the prompt of a new conversation.
+        held.response = response;
+        held.active = true;
+        watchdog.restart();
+        startAuthentication();
     }
 
     // Without a wallpaper, the greeter draws its own horizon.
@@ -244,6 +267,8 @@ Item {
                     Accessible.name: root.secretPrompt ? qsTr("Password") : qsTr("Authentication response")
                     onAccepted: root.submit()
                     onTextEdited: PasswordSync.password = text
+                    onActiveFocusChanged: if (activeFocus) root.startAuthentication()
+                    Keys.onPressed: event => { root.startAuthentication(); event.accepted = false; }
                     Keys.onEscapePressed: root.clearSecret()
                 }
                 Button {
@@ -286,31 +311,84 @@ Item {
     }
     Connections {
         target: root.authentication
-        function onPromptForSecretChanged(): void { root.secretPrompt = true; root.submitting = false; root.focusPassword(); }
-        function onPromptChanged(): void { root.secretPrompt = false; root.submitting = false; root.focusPassword(); }
+        function onPromptForSecretChanged(): void {
+            root.secretPrompt = true;
+            root.promptOpen = true;
+            if (held.active) { root.sendResponse(held.response); return; }
+            root.submitting = false;
+            root.focusPassword();
+        }
+        function onPromptChanged(): void {
+            // A held password was typed for a password prompt, not this one.
+            held.clear();
+            watchdog.stop();
+            root.secretPrompt = false;
+            root.promptOpen = true;
+            root.submitting = false;
+            root.focusPassword();
+        }
         function onInfoMessageChanged(): void { root.message = root.authentication.infoMessage; }
         function onErrorMessageChanged(): void { root.message = root.authentication.errorMessage; }
+        function onLoginFailedDelayStarted(kind, backend, microseconds): void {
+            if (kind === 0) cooldown.pamDelay = Math.ceil(microseconds / 1000);
+        }
         function onFailed(kind): void {
             if (kind !== 0) return;
+            // Also a conversation cancelled for sleep, which is no failed attempt.
+            const attempted = root.submitting;
+            watchdog.stop();
+            held.clear();
+            root.promptOpen = false;
+            // Before the field re-enables: its focus would start authentication.
+            cooldown.interval = Math.max(root.failureDelay, cooldown.pamDelay + 100);
+            cooldown.pamDelay = 0;
+            cooldown.restart();
             root.submitting = false;
+            if (!attempted) return;
             root.clearSecret();
             root.message = qsTr("Unlocking failed. Try again.");
-            cooldown.restart();
         }
         function onNoninteractiveError(kind, backend): void { root.message = backend.errorMessage; }
         function onSucceeded(): void {
             if (!root.authentication.unlocked) return;
+            watchdog.stop();
+            held.clear();
+            root.promptOpen = false;
             root.clearSecret();
             if (root.authentication.hadPrompt) root.beginExit();
             else { root.submitting = false; root.confirmUnlock = true; submitButton.forceActiveFocus(); }
         }
     }
+    // A response typed while no conversation was open, until PAM asks for it.
+    QtObject {
+        id: held
+        property bool active: false
+        property string response: ""
+        function clear(): void { active = false; response = ""; }
+    }
     Timer { interval: 1000; repeat: true; running: true; onTriggered: root.now = new Date() }
     Timer {
         id: cooldown
+        // PAM's own failure delay, in milliseconds; an earlier attempt fails at once.
+        property int pamDelay: 0
         interval: root.failureDelay
         onTriggered: { root.authentication.startAuthenticating(); root.focusPassword(); }
     }
+    // Returns the field if a submitted response gets no answer: a conversation
+    // that never opens, or a response that reaches none.
+    Timer {
+        id: watchdog
+        interval: root.responseTimeout
+        onTriggered: {
+            if (!held.active && root.authentication.busy) { restart(); return; }
+            held.clear();
+            root.submitting = false;
+            root.message = qsTr("Unlocking did not respond. Try again.");
+            root.startAuthentication();
+            root.focusPassword();
+        }
+    }
+    HoverHandler { onPointChanged: root.startAuthentication() }
     ParallelAnimation {
         id: enterAnimation
         NumberAnimation { target: root; property: "foregroundOpacity"; from: 0; to: 1; duration: 700; easing.type: Easing.OutCubic }
@@ -345,9 +423,9 @@ Item {
             root.wallpaperDrift = root.driftAt(Date.now());
         }
         root.clearSecret();
-        root.authentication.startAuthenticating();
+        root.startAuthentication();
         root.focusPassword();
         if (shown) beginEntrance();
     }
-    Component.onDestruction: root.clearSecret()
+    Component.onDestruction: { root.clearSecret(); held.clear(); }
 }

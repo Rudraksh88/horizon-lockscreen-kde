@@ -16,8 +16,12 @@ Item {
     property bool viewVisible: false
     property bool suspendToRamSupported: false
     property bool suspendToDiskSupported: false
+    // False for the grace period after an idle lock, and true once a password
+    // is required. KScreenLocker ignores authentication until then.
+    property bool locked: false
     signal suspendToRam()
     signal suspendToDisk()
+    onLockedChanged: if (locked) greeter.startAuthentication()
     // KDE's configured lock screen wallpaper, parented behind this item.
     // qmllint disable unqualified
     readonly property Item lockWallpaper: typeof wallpaper === "undefined" ? null : wallpaper
@@ -107,6 +111,8 @@ Item {
     Connections {
         target: sessions
         function onAboutToSuspend() { greeter.clearSecret(); }
+        // The greeter cancels authentication for sleep.
+        function onResumingFromSuspend() { greeter.startAuthentication(); }
     }
 
     HorizonGreeter {
