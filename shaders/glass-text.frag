@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Glyphs of liquid glass. `mask` is the text's coverage and `field` a Gaussian
 // blur of it with deviation `sigma`, from which each pixel's signed distance to
-// the glyph outline follows. The glass is flat on top and rounds off over
+// the glyph outline follows; `fine`, a narrower one with `sigmaFine`, places
+// the rim. The glass is flat on top and rounds off over
 // `bevel` at the outline. Its slope bends the backdrop, with a little dispersion,
 // and shapes the light: a specular rim composited like SwiftUI's plusLighter,
 // and a dark outline outside the glyph like plusDarker, which fades where the
@@ -15,6 +16,7 @@ layout(std140, binding = 0) uniform buf {
     vec2 effectSize;
     vec2 windowSize;
     float sigma;
+    float sigmaFine;
     float bevel;
     float refraction;
     float dispersion;
@@ -30,6 +32,7 @@ layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D clear;
 layout(binding = 3) uniform sampler2D mask;
 layout(binding = 4) uniform sampler2D field;
+layout(binding = 5) uniform sampler2D fine;
 
 // Where a window position finds the backdrop while the wallpaper on screen is
 // drifted by `shift`, as KWin's Horizon effect draws it.
@@ -76,6 +79,19 @@ float distanceAt(vec2 at) {
     float f = clamp(texture(field, at).a, 1e-4, 1.0 - 1e-4);
     return sigma * 1.41421356 * erfinv(2.0 * f - 1.0);
 }
+float fineDistanceAt(vec2 at) {
+    float f = clamp(texture(fine, at).a, 1e-4, 1.0 - 1e-4);
+    return sigmaFine * 1.41421356 * erfinv(2.0 * f - 1.0);
+}
+
+// The outline's outward normal by the fine field, which rises into the glyph,
+// from its differences half a logical pixel either side.
+vec2 fineNormalAt(vec2 at) {
+    vec2 x = vec2(0.5, 0.0) / effectSize;
+    vec2 y = vec2(0.0, 0.5) / effectSize;
+    vec2 rise = vec2(texture(fine, at + x).a - texture(fine, at - x).a, texture(fine, at + y).a - texture(fine, at - y).a);
+    return length(rise) > 1e-5 ? -normalize(rise) : vec2(0.0);
+}
 
 vec3 backdrop(sampler2D image, vec2 window, vec2 offset) {
     // Dispersion: red bends least and blue most.
@@ -104,18 +120,15 @@ void main() {
     // The outline's normal, pointing out of the glyph, and how steep the glass
     // is here: flat on top, and steepest at the outline. Across a stroke thinner
     // than the bevel, the distance peaks at its spine, where the glass is flat.
-    vec2 h = vec2(1.0, 0.0);
-    vec2 grad = vec2(distanceAt(qt_TexCoord0 + h.xy / effectSize) - distanceAt(qt_TexCoord0 - h.xy / effectSize),
-                     distanceAt(qt_TexCoord0 + h.yx / effectSize) - distanceAt(qt_TexCoord0 - h.yx / effectSize)) * 0.5;
+    vec2 across = vec2(1.0, 0.0);
+    vec2 grad = vec2(distanceAt(qt_TexCoord0 + across.xy / effectSize) - distanceAt(qt_TexCoord0 - across.xy / effectSize),
+                     distanceAt(qt_TexCoord0 + across.yx / effectSize) - distanceAt(qt_TexCoord0 - across.yx / effectSize)) * 0.5;
     float along = length(grad);
     vec2 normal = along > 1e-4 ? -grad / along : vec2(0.0);
     float t = clamp(d / max(bevel, 1e-3), 0.0, 1.0);
     float slope = (1.0 - t) * (1.0 - t) * min(along, 1.0);
 
     vec2 light = normalize(vec2(-0.45, -0.89));
-    float facing = dot(normal, light);
-    float lit = max(facing, 0.0);
-    float away = max(-facing, 0.0);
 
     // The body: the backdrop beneath, frosted, and bent at the rim to show what
     // lies just beyond the glyph.
@@ -129,10 +142,23 @@ void main() {
 
     // The specular rim: a stroke inside the outline, a hairline all round that
     // widens where the outline faces the light, and less on the opposite side.
-    // No direction at the spine of a stroke thinner than the bevel: no glint there.
-    float glint = (lit * lit + 0.6 * pow(away, 2.5)) * smoothstep(0.25, 0.6, along);
+    // It follows the fine field, whose direction holds along a flat cap until a
+    // pixel or two from its corners, and turns smoothly through them, so the rim
+    // tapers around a corner or a point into the next edge; the coarse field's
+    // direction turns across all of a cap.
+    // No direction at the spine of a stroke the rim reaches across: no glint
+    // there. The fine field's slope tells the spine; the coarse one's also
+    // flattens toward the point where two curves meet, and would stop the rim
+    // short of it.
+    vec2 x = vec2(0.5, 0.0) / effectSize;
+    vec2 y = vec2(0.0, 0.5) / effectSize;
+    float rimD = fineDistanceAt(qt_TexCoord0);
+    float rimAlong = length(vec2(fineDistanceAt(qt_TexCoord0 + x) - fineDistanceAt(qt_TexCoord0 - x),
+                                 fineDistanceAt(qt_TexCoord0 + y) - fineDistanceAt(qt_TexCoord0 - y)));
+    float facing = dot(fineNormalAt(qt_TexCoord0), light);
+    float glint = (pow(max(facing, 0.0), 2.0) + 0.6 * pow(max(-facing, 0.0), 2.5)) * smoothstep(0.25, 0.6, rimAlong);
     float width = 0.8 * hairline + bevel * 0.6 * glint;
-    float specular = rim * (0.2 + 0.8 * glint) * (1.0 - smoothstep(0.0, width, max(d, 0.0))) * coverage;
+    float specular = rim * (0.2 + 0.8 * glint) * (1.0 - smoothstep(0.0, width, max(rimD, 0.0))) * coverage;
 
     // The dark outline: a stroke a device pixel and a half wide around the glyph,
     // the coverage dilated by a disc, which fades out where the rim is bright.

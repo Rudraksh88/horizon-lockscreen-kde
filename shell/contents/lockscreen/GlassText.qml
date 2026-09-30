@@ -24,8 +24,11 @@ Item {
     property real outline: 0.13
     property real shadow: 0
     readonly property bool effects: GraphicsInfo.api !== GraphicsInfo.Software
-    // The field's deviation: the distance it resolves reaches 3 sigma, past the bevel.
+    // The field's deviation: the distance it resolves reaches 3 sigma, past the
+    // bevel. The fine field's reaches past the rim at its widest, and turns only
+    // a pixel or two from a corner.
     readonly property real sigma: Math.max(0.75, bevel * 0.5)
+    readonly property real sigmaFine: Math.max(0.5, bevel * 0.27)
     // Room around the glyphs for the field to fall off, and for the outline and shadow.
     readonly property real pad: Math.ceil(Math.max(glyphs.font.pixelSize * 0.12, 3 * sigma + 3))
     implicitWidth: glyphs.implicitWidth - 2 * pad
@@ -46,8 +49,8 @@ Item {
         layer.enabled: glass.effects
         layer.smooth: true
     }
-    // The coverage, blurred along each axis in turn. Half floats keep its
-    // gentle slopes smooth enough to differentiate.
+    // The coverage, blurred along each axis in turn, broadly and finely. Half
+    // floats keep its gentle slopes smooth enough to differentiate.
     ShaderEffect {
         id: across
         x: glyphs.x
@@ -77,6 +80,34 @@ Item {
         fragmentShader: Qt.resolvedUrl("glass-field.frag.qsb")
     }
     ShaderEffect {
+        id: fineAcross
+        x: glyphs.x
+        y: glyphs.y
+        width: glyphs.width
+        height: glyphs.height
+        visible: false
+        layer.enabled: glass.effects
+        layer.smooth: true
+        layer.format: ShaderEffectSource.RGBA16F
+        readonly property Item source: glyphs
+        readonly property vector2d stride: Qt.vector2d(glass.sigmaFine / 4 / width, 0)
+        fragmentShader: Qt.resolvedUrl("glass-field.frag.qsb")
+    }
+    ShaderEffect {
+        id: fineBlurred
+        x: glyphs.x
+        y: glyphs.y
+        width: glyphs.width
+        height: glyphs.height
+        visible: false
+        layer.enabled: glass.effects
+        layer.smooth: true
+        layer.format: ShaderEffectSource.RGBA16F
+        readonly property Item source: fineAcross
+        readonly property vector2d stride: Qt.vector2d(0, glass.sigmaFine / 4 / height)
+        fragmentShader: Qt.resolvedUrl("glass-field.frag.qsb")
+    }
+    ShaderEffect {
         x: glyphs.x
         y: glyphs.y
         width: glyphs.width
@@ -87,9 +118,11 @@ Item {
         readonly property Item clear: glass.clearBackdrop
         readonly property Item mask: glyphs
         readonly property Item field: blurred
+        readonly property Item fine: fineBlurred
         readonly property vector2d effectSize: Qt.vector2d(width, height)
         readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)
         readonly property real sigma: glass.sigma
+        readonly property real sigmaFine: glass.sigmaFine
         readonly property real bevel: glass.bevel
         readonly property real refraction: glass.refraction
         readonly property real dispersion: glass.dispersion
