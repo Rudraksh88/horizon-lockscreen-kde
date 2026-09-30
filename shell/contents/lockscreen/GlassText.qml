@@ -14,11 +14,11 @@ Item {
     // How far the steepest glass bends the backdrop, and how much more blue
     // bends than red there, as a share of it.
     property real refraction: glyphs.font.pixelSize * 0.1
-    property real dispersion: 0.3
+    property real dispersion: 0.6
     // How much of the backdrop shows through blurred, from 0 to 1.
-    property real blur: 0.55
+    property real blur: 0.8
     // How much the glass lightens what it shows.
-    property real lift: 0.2
+    property real lift: 0.22
     // The specular rim's strength, and the dark outline's.
     property real rim: 0.5
     property real outline: 0.13
