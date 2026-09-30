@@ -42,7 +42,7 @@ the overlay. The greeter's first frame is already complete. KDE's wallpaper
 item loads its image asynchronously and fades it in over about a second, so
 the shell draws the same image beneath it, loaded synchronously, until then.
 
-The wallpaper's parallax drift settles over the first 2.2 s of a lock, longer
+The wallpaper's parallax drift settles over the first 1.4 s of a lock, longer
 than the overlay lasts, so the greeter finishes it. Both draw the same curve of
 time since the lock started: the effect records that time in
 `$XDG_RUNTIME_DIR/horizon-lock.conf` before KDE starts the greeter, which reads

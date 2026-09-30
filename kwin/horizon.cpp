@@ -130,12 +130,13 @@ static bool greeterCovers(LogicalOutput *output)
 static constexpr qint64 s_greeterWait = 3000;
 
 // Parallax, in screen heights: the lock screen drifts up into place behind the
-// wipe, settling over the first 2.2 s of a lock with a cubic ease-out. The
-// greeter draws the same curve from the lock's start time, which this effect
-// records (HorizonGreeter.qml, wallpaperDrift), so the two wallpapers agree
-// while the overlay fades between them and the greeter finishes the settle.
+// wipe, settling over the first 1.4 s of a lock with a cubic ease-out, just
+// after the greeter's clock rises into place. The greeter draws the same curve
+// from the lock's start time, which this effect records (HorizonGreeter.qml,
+// wallpaperDrift), so the two wallpapers agree while the overlay fades between
+// them and the greeter finishes the settle.
 static constexpr float s_driftStart = 0.04f;
-static constexpr float s_driftSettle = 2200; // ms
+static constexpr float s_driftSettle = 1400; // ms
 
 static QString transitionRecordPath()
 {

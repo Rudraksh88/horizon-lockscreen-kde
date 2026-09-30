@@ -26,7 +26,7 @@ Item {
     // at the earliest.
     property bool shown: true
     // The wallpaper's parallax drift, in screen heights: a cubic ease-out from
-    // 0.04 over the first 2.2 s of the lock. KWin's Horizon effect draws the
+    // 0.04 over the first 1.4 s of the lock. KWin's Horizon effect draws the
     // same curve behind its wipe and records when the lock started, so the
     // greeter carries it on in step (s_driftStart, s_driftSettle). Without that
     // record, it settles from when the greeter appears.
@@ -44,7 +44,7 @@ Item {
     signal unlockReady()
 
     function driftAt(time: real): real {
-        const rest = 1 - Math.min(1, Math.max(0, (time - driftOrigin) / 2200));
+        const rest = 1 - Math.min(1, Math.max(0, (time - driftOrigin) / 1400));
         return 0.04 * rest * rest * rest;
     }
     // The foreground rises in 0.4 s into the lock, under the compositor's
