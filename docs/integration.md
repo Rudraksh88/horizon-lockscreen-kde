@@ -91,6 +91,15 @@ its background at once, and captures the desktop in a queued call: KDE emits
 `unlocked` before `lockStateChanged`, which restores window visibility. It then
 reveals the desktop. It does not retain a password-entry screenshot.
 
+KScreenLocker emits `unlocked` only from the greeter process's exit handler,
+and the greeter's windows close before the process exits. In between, the
+session is still `Locked`, so KWin hides every other window and showed a black
+frame or more. The effect therefore keeps a lock screen window that closes
+while the session is locked (`EffectWindowDeletedRef`): KWin keeps painting its
+last frame, which after the controls' exit fade is the wallpaper alone. The
+unlock transition covers it and releases it. A new greeter window, after a
+crash, or two seconds without an unlock, also releases it.
+
 `EffectsHandler::screenLockingChanged(false)` is unsuitable for this gate:
 it also occurs for the intermediate `AcquiringLock` state. Only the explicit
 unlocked signal starts the reverse transition.

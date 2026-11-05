@@ -2,6 +2,7 @@
 #pragma once
 
 #include <effect/effect.h>
+#include <effect/effectwindow.h>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFutureWatcher>
@@ -9,6 +10,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <map>
+#include <vector>
 
 class KDirWatch;
 
@@ -58,6 +60,8 @@ public Q_SLOTS:
 
 private Q_SLOTS:
     void prepareForSleep(bool sleeping);
+    void holdClosedGreeter(KWin::EffectWindow *window);
+    void releaseGreeter();
 
 private:
     enum class Phase { Idle, Locking, Holding, Unlocking };
@@ -110,6 +114,10 @@ private:
     QFutureWatcher<DecodedWallpaper> m_decodeWatcher;
     std::unique_ptr<KDirWatch> m_configWatch;
     QTimer m_wallpaperReload;
+    // The greeter's windows, closed while the session is still locked; see
+    // holdClosedGreeter().
+    std::vector<EffectWindowDeletedRef> m_closedGreeter;
+    QTimer m_greeterRelease;
     QElapsedTimer m_clock;
     QTimer m_deadline;
     Phase m_phase = Phase::Idle;

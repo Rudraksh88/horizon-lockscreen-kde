@@ -136,6 +136,11 @@ static bool greeterCovers(LogicalOutput *output)
 // A greeter that is slow to appear keeps the overlay this much longer.
 static constexpr qint64 s_greeterWait = 3000;
 
+// The longest a closed greeter's last frame stays on screen while the session
+// is still locked. Its process exits moments after its windows close, and
+// KScreenLocker restarts a greeter that crashed at once.
+static constexpr int s_greeterHold = 2000;
+
 // Parallax, in screen heights: the lock screen drifts up into place behind the
 // wipe, settling over the first 1.4 s of a lock with a cubic ease-out, just
 // after the greeter's clock rises into place. The greeter draws the same curve
@@ -203,6 +208,14 @@ HorizonEffect::HorizonEffect()
         connect(locker, &ScreenLocker::KSldApp::aboutToLock, this, &HorizonEffect::beginLock);
         // Do not use screenLockingChanged(false): it also means AcquiringLock.
         connect(locker, &ScreenLocker::KSldApp::unlocked, this, &HorizonEffect::beginUnlock);
+        m_greeterRelease.setSingleShot(true);
+        m_greeterRelease.setInterval(s_greeterHold);
+        connect(&m_greeterRelease, &QTimer::timeout, this, &HorizonEffect::releaseGreeter);
+        connect(effects, &EffectsHandler::windowClosed, this, &HorizonEffect::holdClosedGreeter);
+        connect(effects, &EffectsHandler::windowAdded, this, [this](EffectWindow *window) {
+            // A restarted greeter takes over from the old one's last frame.
+            if (window->isLockScreen()) releaseGreeter();
+        });
         // KWin set the greeter's environment before loading effects.
         selectGreeterShell(true);
     }
@@ -543,6 +556,24 @@ void HorizonEffect::prepareForSleep(bool sleeping)
     if (sleeping) stop();
 }
 
+// KScreenLocker reports the unlock only when the greeter process has exited,
+// and the greeter closes its windows before it exits. In between, KWin still
+// hides every window but the lock screen's, so it would show a black frame or
+// more. Keeping the closed greeter on screen bridges the gap: the unlock
+// transition covers it at once, and releases it.
+void HorizonEffect::holdClosedGreeter(EffectWindow *window)
+{
+    if (!window->isLockScreen() || sessionUnlocked()) return;
+    m_closedGreeter.emplace_back(window);
+    m_greeterRelease.start();
+}
+
+void HorizonEffect::releaseGreeter()
+{
+    m_greeterRelease.stop();
+    m_closedGreeter.clear();
+}
+
 void HorizonEffect::clearFrames()
 {
     if (m_frames.empty()) return;
@@ -557,6 +588,7 @@ void HorizonEffect::stop()
     m_preview = false;
     m_pinned = -1;
     m_greeterShown.clear();
+    releaseGreeter();
     clearFrames();
     effects->addRepaintFull();
 }
