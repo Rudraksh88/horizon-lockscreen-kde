@@ -4,6 +4,7 @@
 #include <KConfigGroup>
 #include <KDirWatch>
 #include <KScreenLocker/KsldApp>
+#include <compositor.h>
 #include <core/output.h>
 #include <core/rendertarget.h>
 #include <core/renderviewport.h>
@@ -71,7 +72,7 @@ class SnapshotView final : public SceneView
 {
 public:
     SnapshotView(WorkspaceScene *scene, LogicalOutput *output)
-        : SceneView(scene, output, nullptr, nullptr)
+        : SceneView(scene, output, nullptr, nullptr, Compositor::self()->primaryDevice())
         , m_overlay(scene->overlayItem())
     {
     }
@@ -696,10 +697,10 @@ bool HorizonEffect::buildLevels(Frame &frame)
     return true;
 }
 
-void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport &viewport, int mask, const Region &region, LogicalOutput *output)
+bool HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport &viewport, int mask, const Region &region, LogicalOutput *output)
 {
-    effects->paintScreen(target, viewport, mask, region, output);
-    if (!output) return;
+    if (!effects->paintScreen(target, viewport, mask, region, output)) return false;
+    if (!output) return true;
     auto saveCapture = [&] {
         if (m_capturePath.isEmpty() || !sessionUnlocked() || output->name() != m_captureOutput) return;
         auto texture = GLTexture::allocate(GL_RGBA8, viewport.deviceSize());
@@ -711,9 +712,9 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
         }
         m_capturePath.clear();
     };
-    if (m_phase == Phase::Idle || !m_compositeShader) { saveCapture(); return; }
+    if (m_phase == Phase::Idle || !m_compositeShader) { saveCapture(); return true; }
     auto it = m_frames.find(output);
-    if (it == m_frames.end() && m_phase == Phase::Locking) return;
+    if (it == m_frames.end() && m_phase == Phase::Locking) return true;
     // Hold, and unlock until its capture arrives, show only the background. A
     // tiny texture fills the unused desktop samplers.
     const float p = it == m_frames.end() ? 1.0f : progress();
@@ -728,7 +729,7 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
     bool lowerSharp = false;
     if (it == m_frames.end()) {
         empty = GLTexture::allocate(GL_RGBA8, QSize(1, 1));
-        if (!empty) return;
+        if (!empty) return true;
         source = lower = upper = empty.get();
     } else {
         const Frame &frame = *it->second;
@@ -809,6 +810,7 @@ void HorizonEffect::paintScreen(const RenderTarget &target, const RenderViewport
     glActiveTexture(GL_TEXTURE0);
     glDisable(GL_BLEND);
     saveCapture();
+    return true;
 }
 
 void HorizonEffect::postPaintScreen()

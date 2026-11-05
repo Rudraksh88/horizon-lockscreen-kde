@@ -35,7 +35,7 @@ public:
     bool blocksDirectScanout() const override;
     int requestedEffectChainPosition() const override { return 0; }
     void prePaintScreen(ScreenPrePaintData &data) override;
-    void paintScreen(const RenderTarget &, const RenderViewport &, int, const Region &, LogicalOutput *) override;
+    bool paintScreen(const RenderTarget &, const RenderViewport &, int, const Region &, LogicalOutput *) override;
     void postPaintScreen() override;
     QString phase() const;
     int snapshotCount() const { return int(m_frames.size()); }

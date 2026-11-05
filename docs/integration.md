@@ -2,7 +2,7 @@
 
 ## Components
 
-- `kwin/`: native OpenGL compositor effect, private KWin 6.7 API.
+- `kwin/`: native OpenGL compositor effect, private KWin 6.8 API.
 - `shell/`: separate Plasma/Shell package with KDE's authentication context.
 - `shaders/horizon-background.frag`: QML background when there is no wallpaper.
 - `shaders/glass.frag`, `shaders/glass-text.frag`, `shaders/glass-field.frag`,
