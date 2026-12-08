@@ -3,11 +3,18 @@ pragma ComponentBehavior: Bound
 import QtQuick
 
 // The glass clock: GlassText, one character to a slot, so that a changed
-// digit rolls over on its own, as macOS's lock screen clock does. The new
-// digit rises in from a little below as the old one rises out, and a soft band
-// sweeps up through them: below it the new digit, above it the old. Digits that
-// change together start one after another, left to right. Text of a new length
-// gains or loses slots at the left, and the rest slide to their new places.
+// digit rolls over on its own, as macOS's lock screen clock does. A line
+// sweeps up the digit: the old digit wipes out above it, its bottom first, and
+// the new one wipes in below it, its bottom first. As on macOS, the two never
+// show at once anywhere: each fades over its own soft edge, and an empty gap
+// lies between the edges. The old digit rises a little on its way out and the
+// new one rises into place. Digits that change together start one after
+// another, left to right. Text of a new length gains or loses slots at the
+// left, and the rest slide to their new places.
+//
+// Measured on macOS's lock screen: the edges about half the digit's height
+// apart, each fading over about a third of it, and the digits rising about
+// 7% of it.
 Item {
     id: clock
     required property Backdrop backdrop
@@ -15,14 +22,18 @@ Item {
     property string text: ""
     property font font
     // How long one digit's roll takes, and how much later the next one starts.
-    property int duration: 640
+    property int duration: 600
     property int stagger: 90
-    // How far a digit rises on its way in or out, and how much of the digit's
-    // height the soft band of the wipe spans.
-    property real travel: digitHeight * 0.14
-    property real softness: 0.75
-    // The roll's pace: a gentle start and a long, soft landing.
-    readonly property list<real> curve: [0.42, 0.0, 0.18, 1.0, 1.0, 1.0]
+    // How far a digit rises on its way in or out; as shares of the digit's
+    // height, how far each digit's edge fades, and the gap between the old
+    // digit's edge and the new one's, which must be at least the fade for the
+    // two never to overlap.
+    property real travel: digitHeight * 0.07
+    property real softness: 0.34
+    property real gap: 0.5
+    // The roll's pace: quick off the mark, then a long, soft landing as the
+    // new digit's top fills in.
+    readonly property list<real> curve: [0.32, 0.0, 0.2, 1.0, 1.0, 1.0]
     // Glass settings for every slot.
     property real shadow: 0.25
     readonly property real digitHeight: Math.max(1, -digitBox.y)
@@ -105,9 +116,14 @@ Item {
             property real progress: 1
             property bool retiring: false
             readonly property bool rolling: progress < 1 || roll.running
-            // The band's middle, from just below the digit to just above it.
+            // Half of each edge's fade, and half the gap between the edges.
             readonly property real band: clock.softness * clock.digitHeight / 2
-            readonly property real line: clock.baselineY + band - (clock.digitHeight + 2 * band) * progress
+            readonly property real half: Math.max(clock.gap, clock.softness) * clock.digitHeight / 2
+            // The line midway between the edges: from where the old digit is
+            // still whole and the new one not yet begun, to where the old one
+            // is gone and the new one whole.
+            readonly property real line: clock.baselineY + half + band
+                - (clock.digitHeight + 2 * half + 2 * band) * progress
             height: clock.height
             Behavior on x {
                 enabled: clock.animated
@@ -127,7 +143,7 @@ Item {
                 change("", delay);
             }
 
-            // Rising in, below the band.
+            // Rising in, below the line.
             GlassText {
                 y: clock.travel * (1 - slot.progress)
                 visible: text.length > 0
@@ -137,10 +153,10 @@ Item {
                 font: clock.font
                 shadow: clock.shadow
                 ramped: slot.rolling
-                rampFrom: slot.line - slot.band - y
-                rampTo: slot.line + slot.band - y
+                rampFrom: slot.line + slot.half - slot.band - y
+                rampTo: slot.line + slot.half + slot.band - y
             }
-            // Rising out, above the band.
+            // Rising out, above the line.
             GlassText {
                 y: -clock.travel * slot.progress
                 visible: slot.rolling && text.length > 0
@@ -150,8 +166,8 @@ Item {
                 font: clock.font
                 shadow: clock.shadow
                 ramped: true
-                rampFrom: slot.line + slot.band - y
-                rampTo: slot.line - slot.band - y
+                rampFrom: slot.line - slot.half + slot.band - y
+                rampTo: slot.line - slot.half - slot.band - y
             }
             SequentialAnimation {
                 id: roll
