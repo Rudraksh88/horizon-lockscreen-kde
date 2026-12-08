@@ -161,6 +161,66 @@ class InstallationTest(unittest.TestCase):
         (manage.CONFIG / "kscreenlockerrc").write_text("[Greeter]\nWallpaperPlugin=org.kde.slideshow\n")
         self.assertEqual(manage.lock_wallpaper(), "(org.kde.slideshow)")
 
+    def make_build(self):
+        build = Path(self.temporary.name) / "build"
+        lockscreen = build / "shell/contents/lockscreen"
+        lockscreen.mkdir(parents=True)
+        for shader in ("horizon.frag.qsb", "glass.frag.qsb", "glass-text.frag.qsb", "glass-field.frag.qsb", "glass-shadow.frag.qsb",
+                       "glass-capsule.frag.qsb", "vibrant-pill.frag.qsb", "vibrant-text.frag.qsb",
+                       "glass-disc.frag.qsb", "squircle-fill.frag.qsb"):
+            (lockscreen / shader).write_bytes(b"qsb")
+        (lockscreen / "LockScreen.qml").write_text("// new greeter\n")
+        (build / "horizon-build.json").write_text('{"kwin": "6.7.0", "version": "0.4.0"}')
+        (build / "plugins/kwin/effects/plugins").mkdir(parents=True)
+        (build / "plugins/kwin/effects/plugins/horizonlock.so").write_bytes(b"new plugin")
+        theme = build / "sddm/horizon"
+        theme.mkdir(parents=True)
+        (theme / "Main.qml").write_text("// login window\n")
+        (theme / "theme.conf").write_text("[General]\n# comment\nbackground=\n")
+        return build
+
+    def test_shell_only_install_leaves_the_loaded_effect(self):
+        build = self.make_build()
+        self.effect_loaded = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            manage.install(build, shell_only=True)
+        self.assertEqual((manage.SHELL / "contents/lockscreen/LockScreen.qml").read_text(), "// new greeter\n")
+        self.assertEqual(manage.PLUGIN.read_bytes(), b"test plugin; never loaded")
+        with self.assertRaisesRegex(RuntimeError, "shell-only"):
+            manage.install(build)
+
+    def test_sddm_staging_copies_what_sddm_cannot_read(self):
+        build = self.make_build()
+        image = Path(self.temporary.name) / "wall.PNG"
+        image.write_bytes(b"wallpaper")
+        (manage.CONFIG / "kscreenlockerrc").write_text(
+            "[Greeter]\nWallpaperPlugin=org.kde.image\n\n[Greeter][Wallpaper][org.kde.image][General]\nImage=" + image.as_uri() + "\n")
+        kvantum = manage.CONFIG / "Kvantum/Glassy"
+        kvantum.mkdir(parents=True)
+        (manage.CONFIG / "Kvantum/kvantum.kvconfig").write_text("[General]\ntheme=Glassy\n")
+        (kvantum / "Glassy.kvconfig").write_text("[%General]\nmenu_radius=15\n")
+        (kvantum / "Glassy.svg").write_text("<svg/>")
+        (manage.CONFIG / "kdeglobals").write_text("[General]\nmenuFont=GitLab Sans,11,-1,5,580,0\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            manage.stage_sddm(build)
+            # Staging again replaces the copies.
+            manage.stage_sddm(build)
+        theme = build / "sddm/horizon"
+        self.assertEqual((theme / "wallpaper.png").read_bytes(), b"wallpaper")
+        self.assertIn("background=wallpaper.png\n", (theme / "theme.conf").read_text())
+        self.assertIn("# comment", (theme / "theme.conf").read_text())
+        self.assertEqual((theme / "config/Kvantum/kvantum.kvconfig").read_text(), "[General]\ntheme=Glassy\n")
+        self.assertEqual((theme / "config/Kvantum/Glassy/Glassy.kvconfig").read_text(), "[%General]\nmenu_radius=15\n")
+        self.assertFalse((theme / "config/Kvantum/Glassy/Glassy.svg").exists())
+        self.assertIn("menuFont=GitLab Sans,11,-1,5,580,0", (theme / "config/kdeglobals").read_text())
+
+    def test_sddm_install_needs_root(self):
+        with patch.object(manage.os, "geteuid", return_value=1000):
+            with self.assertRaisesRegex(RuntimeError, "root"):
+                manage.install_sddm(self.make_build())
+            with self.assertRaisesRegex(RuntimeError, "root"):
+                manage.restore_sddm()
+
 
 if __name__ == "__main__":
     unittest.main()

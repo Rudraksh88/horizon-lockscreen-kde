@@ -4,7 +4,7 @@
         "Id": "org.rtx.horizon",
         "Name": "Horizon Lock",
         "Description": "Liquid Glass lockscreen with the standard Plasma desktop as fallback",
-        "Version": "0.3.1",
+        "Version": "0.4.0",
         "License": "GPL-2.0-or-later"
     },
     "X-Plasma-APIVersion": "2",

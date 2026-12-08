@@ -48,7 +48,15 @@ Item {
     readonly property string textFont: Qt.fontFamilies().includes("SF Pro Text") ? "SF Pro Text" : "Inter"
     // The Stacks grid's type, which its search field uses.
     readonly property string fieldFont: Qt.fontFamilies().includes("Inter Variable") ? "Inter Variable" : textFont
+    // Everyone who could sign in here, as objects with `name`, `realName`,
+    // `icon`, and `current` set for the locked user. With more than one, the
+    // macOS login window's list of them is a step back from the field.
+    property var users: []
+    readonly property bool multiUser: users.length > 1
+    property bool listing: false
     signal unlockReady()
+    // Another user was picked from the list.
+    signal userChosen(var user)
 
     function driftAt(time: real): real {
         const rest = 1 - Math.min(1, Math.max(0, (time - driftOrigin) / 1400));
@@ -68,7 +76,21 @@ Item {
         }
     }
     function clearSecret(): void { PasswordSync.password = ""; }
-    function focusPassword(): void { password.forceActiveFocus(); }
+    function focusPassword(): void { if (!listing) password.forceActiveFocus(); }
+    function showUsers(): void {
+        if (!multiUser || exiting) return;
+        clearSecret();
+        listing = true;
+        userGrid.focusFirst();
+    }
+    function chooseUser(user: var): void {
+        if (user.current) {
+            listing = false;
+            password.forceActiveFocus();
+        } else {
+            userChosen(user);
+        }
+    }
     function beginExit(): void {
         // KDE's C++ greeter independently checks this before honoring Qt.quit().
         if (!authentication.unlocked || exitAnimation.running) return;
@@ -176,7 +198,7 @@ Item {
             outline: 0
             shadow: 0.2
         }
-        GlassText {
+        GlassClock {
             id: clock
             backdrop: backdrop
             clearBackdrop: backdropSource
@@ -193,6 +215,10 @@ Item {
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Math.round(Math.max(72, root.height * 0.11)) }
             width: Math.min(320, root.width - 40)
             spacing: 12
+            opacity: root.listing ? 0 : 1
+            visible: opacity > 0
+            enabled: !root.listing
+            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
             // The name and the field: where the vibrant set judges the backdrop,
             // so that all of it is light or all of it dark.
             readonly property rect vibrantArea: {
@@ -201,47 +227,13 @@ Item {
                 return Qt.rect(left, nameLabel.y, right - left, field.y + field.height - nameLabel.y);
             }
 
-            GlassPanel {
+            Avatar {
                 id: avatar
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 64
-                height: 64
                 backdrop: backdrop
-                refraction: 6
-                frost: 0.12
-                Image {
-                    id: face
-                    anchors { fill: parent; margins: 3 }
-                    source: root.userImage.length === 0 ? "" : root.userImage.startsWith("/") ? "file://" + root.userImage : root.userImage
-                    sourceSize: Qt.size(width * 2, height * 2)
-                    fillMode: Image.PreserveAspectCrop
-                    visible: !root.glass
-                    layer.enabled: root.glass
-                }
-                MultiEffect {
-                    anchors.fill: face
-                    source: face
-                    visible: root.glass && face.status === Image.Ready
-                    maskEnabled: true
-                    maskSource: faceMask
-                    maskThresholdMin: 0.5
-                    maskSpreadAtMin: 1
-                }
-                Item {
-                    id: faceMask
-                    anchors.fill: face
-                    visible: false
-                    layer.enabled: root.glass
-                    layer.smooth: true
-                    Rectangle { anchors.fill: parent; radius: width / 2 }
-                }
-                Text {
-                    anchors.centerIn: parent
-                    visible: face.status !== Image.Ready
-                    text: (root.userName || "?").charAt(0).toUpperCase()
-                    color: "white"
-                    font { family: root.displayFont; pixelSize: 26; weight: Font.Medium }
-                }
+                source: root.userImage
+                name: root.userName
+                fontFamily: root.displayFont
             }
             Text {
                 id: nameLabel
@@ -321,7 +313,10 @@ Item {
                         onTextEdited: PasswordSync.password = text
                         onActiveFocusChanged: if (activeFocus) root.startAuthentication()
                         Keys.onPressed: event => { root.startAuthentication(); event.accepted = false; }
-                        Keys.onEscapePressed: root.clearSecret()
+                        Keys.onEscapePressed: {
+                            if (text.length === 0 && root.multiUser) root.showUsers();
+                            else root.clearSecret();
+                        }
                     }
                     // The placeholder, as the search field draws its own.
                     Text {
@@ -384,6 +379,53 @@ Item {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
+        }
+        // Back to the list of users, beside the field.
+        AbstractButton {
+            id: backButton
+            x: login.x + field.x - width - 10
+            y: login.y + field.y + (field.height - height) / 2
+            width: 30
+            height: 30
+            visible: root.multiUser && login.visible
+            opacity: login.opacity
+            focusPolicy: Qt.TabFocus
+            Accessible.name: qsTr("Other users")
+            background: GlassDisc {
+                backdrop: backdrop
+                light: backButton.hovered || backButton.visualFocus ? 1.1 : 0.8
+            }
+            contentItem: Item {
+                SymbolIcon {
+                    anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: -1
+                    name: "chevron.left"
+                    glyphHeight: 11
+                    opacity: backButton.hovered || backButton.visualFocus ? 1 : 0.8
+                    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.smooth: true
+                    layer.effect: Vibrancy {
+                        scene: backdrop
+                        lift: 0.9
+                        darken: 0.6
+                    }
+                }
+            }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+            onClicked: root.showUsers()
+        }
+        UserGrid {
+            id: userGrid
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Math.round(Math.max(72, root.height * 0.11)) }
+            backdrop: backdrop
+            textFont: root.textFont
+            users: root.users
+            opacity: root.listing ? 1 : 0
+            visible: opacity > 0
+            enabled: root.listing
+            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+            onChosen: user => root.chooseUser(user)
+            Keys.onEscapePressed: root.chooseUser({ current: true })
         }
     }
     Connections {

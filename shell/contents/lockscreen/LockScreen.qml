@@ -2,12 +2,9 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import org.kde.plasma.private.sessions
-import org.kde.plasma.workspace.components as Workspace
 import org.kde.plasma.workspace.keyboardlayout as Keyboards
 import org.kde.plasma.private.keyboardindicator as KeyboardIndicator
-import org.kde.breeze.components as Breeze
 import org.kde.kirigami as Kirigami
 
 Item {
@@ -37,35 +34,6 @@ Item {
 
     LayoutMirroring.enabled: Qt.locale().textDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
-
-    component FooterButton: ToolButton {
-        id: control
-        required property HorizonGreeter greeterItem
-        font { family: control.greeterItem.textFont; pixelSize: 12; weight: Font.Medium }
-        leftPadding: 14
-        rightPadding: 14
-        topPadding: 6
-        bottomPadding: 6
-        contentItem: Text {
-            text: control.text
-            font: control.font
-            color: Qt.rgba(1, 1, 1, control.enabled ? 0.92 : 0.45)
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-        // No surface: only a vibrant pill, light added to the wallpaper, fading
-        // in on hover and keyboard focus.
-        background: Item {
-            implicitHeight: 30
-            VibrantPill {
-                pillWidth: parent.width
-                pillHeight: parent.height
-                lift: control.down ? 0.2 : 0.14
-                opacity: control.hovered || control.visualFocus || control.down ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutQuad } }
-            }
-        }
-    }
 
     // The wallpaper's parallax drift, which the greeter settles: moved down by
     // the drift and enlarged just enough to cover the screen, as KWin's Horizon
@@ -134,38 +102,112 @@ Item {
         onUnlockReady: Qt.quit()
     }
 
-    RowLayout {
-        // Moves with the greeter's foreground.
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 20 - greeter.foregroundShift }
-        spacing: 4
+    // The menu bar's status items, top right, as macOS's login window has
+    // them: input source, battery, Wi-Fi and power. They fade with the
+    // greeter's foreground. Battery and Wi-Fi come from Plasma's applet
+    // modules through loaders, so a missing module costs only its item.
+    Row {
+        id: statusBar
+        anchors { top: parent.top; right: parent.right; topMargin: 4; rightMargin: 10 }
+        height: 32
+        spacing: 2
         opacity: greeter.foregroundOpacity
-        // Together at the bottom left: the keyboard, its layout and Switch User.
-        FooterButton {
-            greeterItem: greeter
-            text: qsTr("Keyboard")
-            Accessible.name: qsTr("Show virtual keyboard")
-            onClicked: {
+        visible: opacity > 0
+        LayoutMirroring.enabled: false
+
+        Keyboards.KeyboardLayout { id: keyboardLayout }
+        KeyboardTray {
+            anchors.verticalCenter: parent.verticalCenter
+            backdrop: greeter.backdrop
+            probeItem: statusBar
+            layouts: keyboardLayout.layoutsList.map(names => ({ shortName: names.shortName, longName: names.longName }))
+            current: keyboardLayout.layout
+            virtualKeyboardAvailable: Keyboards.KWinVirtualKeyboard.available
+            onLayoutChosen: index => keyboardLayout.layout = index
+            onVirtualKeyboardRequested: {
                 greeter.focusPassword();
-                Keyboards.KWinVirtualKeyboard.enabled = true;
-                InputMethod.show();
+                Keyboards.KWinVirtualKeyboard.active = true;
+                Keyboards.KWinVirtualKeyboard.forceActivate();
+            }
+            onMenuClosed: greeter.focusPassword()
+        }
+        Loader {
+            id: batteryTray
+            anchors.verticalCenter: parent.verticalCenter
+            // The item's own condition: its effective visibility follows this.
+            visible: item !== null && item.available
+            Component.onCompleted: setSource(Qt.resolvedUrl("BatteryTray.qml"), { backdrop: greeter.backdrop, probeItem: statusBar })
+            Connections {
+                target: batteryTray.item
+                ignoreUnknownSignals: true
+                function onMenuClosed(): void { greeter.focusPassword(); }
             }
         }
-        FooterButton {
-            id: keyboardButton
-            greeterItem: greeter
-            Workspace.KeyboardLayoutSwitcher {
-                id: layoutSwitcher
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
+        Loader {
+            id: wifiTray
+            anchors.verticalCenter: parent.verticalCenter
+            // The item's own condition: its effective visibility follows this.
+            visible: item !== null && item.available
+            Component.onCompleted: setSource(Qt.resolvedUrl("WifiTray.qml"), { backdrop: greeter.backdrop, probeItem: statusBar })
+            Connections {
+                target: wifiTray.item
+                ignoreUnknownSignals: true
+                function onMenuClosed(): void { greeter.focusPassword(); }
             }
-            visible: layoutSwitcher.hasMultipleKeyboardLayouts
-            text: layoutSwitcher.layoutNames.longName
-            Accessible.name: qsTr("Switch keyboard layout")
-            onClicked: layoutSwitcher.keyboardLayout.switchToNextLayout()
         }
-        FooterButton { greeterItem: greeter; text: qsTr("Switch User"); visible: sessions.canSwitchUser; onClicked: { greeter.clearSecret(); sessions.switchUser(); } }
-        Item { Layout.fillWidth: true }
-        FooterButton { greeterItem: greeter; text: qsTr("Sleep"); visible: root.suspendToRamSupported; onClicked: { greeter.clearSecret(); root.suspendToRam(); } }
-        Breeze.Battery {}
+        PowerTray {
+            anchors.verticalCenter: parent.verticalCenter
+            backdrop: greeter.backdrop
+            probeItem: statusBar
+            // What the session allows. Sleep and hibernation go through
+            // KScreenLocker, which suspends without unlocking; the rest skip
+            // Plasma's confirmation, which cannot show over a lock screen.
+            actions: {
+                const list = [];
+                if (root.suspendToRamSupported) list.push({ id: "sleep", text: qsTr("Sleep") });
+                if (root.suspendToDiskSupported) list.push({ id: "hibernate", text: qsTr("Hibernate") });
+                if (sessions.canReboot) list.push({ id: "reboot", text: qsTr("Restart") });
+                if (sessions.canShutdown) list.push({ id: "shutdown", text: qsTr("Shut Down") });
+                if (sessions.canLogout) list.push({ separator: true }, { id: "logout", text: qsTr("Log Out") });
+                if (sessions.canSwitchUser) {
+                    if (!sessions.canLogout) list.push({ separator: true });
+                    list.push({ id: "login", text: qsTr("Login Window…") });
+                }
+                return list;
+            }
+            onTriggered: id => {
+                greeter.clearSecret();
+                switch (id) {
+                case "sleep": root.suspendToRam(); break;
+                case "hibernate": root.suspendToDisk(); break;
+                case "reboot": sessions.requestReboot(SessionManagement.Skip); break;
+                case "shutdown": sessions.requestShutdown(SessionManagement.Skip); break;
+                case "logout": sessions.requestLogout(SessionManagement.Skip); break;
+                case "login": sessions.switchUser(); break;
+                }
+            }
+            onMenuClosed: greeter.focusPassword()
+        }
+    }
+
+    // Everyone who can sign in, for the greeter's user list, and their running
+    // sessions to switch to.
+    Loader {
+        id: userDirectory
+        Component.onCompleted: setSource(Qt.resolvedUrl("LockUsers.qml"), { lockedName: greeter.userName, lockedIcon: greeter.userImage })
+    }
+    Binding {
+        target: greeter
+        property: "users"
+        value: userDirectory.item ? userDirectory.item.users : []
+        when: userDirectory.status === Loader.Ready
+    }
+    Connections {
+        target: greeter
+        function onUserChosen(user: var): void {
+            greeter.clearSecret();
+            if (userDirectory.item) userDirectory.item.switchTo(user);
+            else sessions.switchUser();
+        }
     }
 }

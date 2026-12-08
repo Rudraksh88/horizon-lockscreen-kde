@@ -1,6 +1,6 @@
 #version 440
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A capsule of the Surfboard dock tooltip's Glass style over the greeter's
+// A capsule, or a rounded rectangle, of the Surfboard dock tooltip's Glass style over the greeter's
 // blurred backdrop: the password field, as the Stacks grid draws its search
 // field (svelte-dock stacks/native/glassblob.frag, on one capsule, over the
 // blur its HeaderBackdrop puts behind the pill). It evaluates what the tooltip
@@ -39,6 +39,10 @@ layout(std140, binding = 0) uniform buf {
     vec2 windowSize;
     float flipY;
     float shift;
+    // The light round the sides, as a share of the rim's, which the vertical
+    // mask leaves out: Kvantum's glass menus light their sides too. Zero for
+    // the dock's capsule.
+    float sideRim;
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -50,9 +54,10 @@ vec2 backdropAt(vec2 window) {
     return vec2(0.5 + (at.x - 0.5) * zoom, 0.5 + (at.y - 0.5) * zoom - shift);
 }
 
+// The rounded rectangle's distance: a capsule unless `bodyRadius` is smaller.
 float capsuleDistance(vec2 p, vec4 rect) {
     vec2 halfSize = rect.zw * 0.5;
-    float radius = min(halfSize.x, halfSize.y);
+    float radius = min(bodyRadius, min(halfSize.x, halfSize.y));
     vec2 q = abs(p - rect.xy - halfSize) - halfSize + radius;
     vec2 outside = max(q, vec2(0.0));
     float corner = pow(pow(outside.x, cornerExponent) + pow(outside.y, cornerExponent), 1.0 / cornerExponent);
@@ -142,8 +147,9 @@ void main() {
     float fill = coverage(d + inset);
     vec4 colour = vec4(texture(source, backdropAt(window)).rgb, 1.0) * fill;
     colour = fillColor * fill + colour * (1.0 - fillColor.a * fill);
+    float rimMask = verticalMask(y, bodyBottom, rimDepth);
     float added = light(depth, deepDepth, deepLight) * verticalMask(y, bodyBottom, deepDepth)
-        + light(depth, rimDepth, rimLight) * verticalMask(y, bodyBottom, rimDepth);
+        + light(depth, rimDepth, rimLight) * max(rimMask, sideRim);
     colour.rgb = min(colour.rgb + added * coverage(d + innerEdge), vec3(1.0));
 
     float ringInset = max(outerWidth, inset);

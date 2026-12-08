@@ -1,1 +1,2 @@
 singleton PasswordSync 1.0 PasswordSync.qml
+singleton KvantumStyle 1.0 KvantumStyle.qml

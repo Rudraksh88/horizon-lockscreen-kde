@@ -7,7 +7,8 @@
 // across the backdrop, where plusDarker's greys would turn near black over its
 // darker spots and light grey over its lighter ones. Which of the two is one
 // choice for a whole set of items, from the backdrop's average brightness
-// across `probe`, a rectangle they share, in the item's coordinates.
+// across `probe`, a rectangle they share, in the item's coordinates or, with
+// `probeInWindow`, the window's.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -20,6 +21,7 @@ layout(std140, binding = 0) uniform buf {
     float lift;
     float darken;
     vec4 probe;
+    float probeInWindow;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D scene;
@@ -43,7 +45,7 @@ void main() {
     // average across it: 8 x 3 points of an image blurred far wider than their
     // spacing.
     const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-    vec2 origin = window - qt_TexCoord0 * itemSize + probe.xy;
+    vec2 origin = probeInWindow > 0.5 ? probe.xy : window - qt_TexCoord0 * itemSize + probe.xy;
     float average = 0.0;
     for (int j = 0; j < 3; ++j) {
         for (int i = 0; i < 8; ++i) {

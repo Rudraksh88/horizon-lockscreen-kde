@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(HorizonLock VERSION 0.3.1 LANGUAGES CXX)
+project(HorizonLock VERSION 0.4.0 LANGUAGES CXX)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2 ShaderTools)
 qt_standard_project_setup(REQUIRES 6.5)
@@ -29,6 +29,18 @@ if(HORIZON_BUILD_KWIN)
     add_subdirectory(kwin)
 endif()
 
+# SF Symbols are Apple's and are not redistributed here: the build renders the
+# greeter's glyphs from a local sfsymbols-svg export
+# (https://github.com/brendanballon/sfsymbols-svg), its symbols/ directory.
+set(HORIZON_SF_SYMBOLS "$ENV{HOME}/Desktop/sfsymbols-svg-master/symbols" CACHE PATH
+    "The symbols/ directory of an sfsymbols-svg export")
+if(NOT EXISTS "${HORIZON_SF_SYMBOLS}/power.svg")
+    message(FATAL_ERROR "SF Symbols not found in ${HORIZON_SF_SYMBOLS}. Clone "
+        "https://github.com/brendanballon/sfsymbols-svg and pass "
+        "-DHORIZON_SF_SYMBOLS=/path/to/sfsymbols-svg/symbols")
+endif()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
 set(HORIZON_SHELL "${CMAKE_BINARY_DIR}/shell")
 set(HORIZON_QSB Qt6::qsb --glsl "100 es,120,150" --hlsl 50 --msl 12)
 add_custom_target(horizon-shell ALL
@@ -49,5 +61,25 @@ add_custom_target(horizon-shell ALL
         "${CMAKE_SOURCE_DIR}/shaders/vibrant-pill.frag"
     COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/vibrant-text.frag.qsb"
         "${CMAKE_SOURCE_DIR}/shaders/vibrant-text.frag"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/glass-disc.frag.qsb"
+        "${CMAKE_SOURCE_DIR}/shaders/glass-disc.frag"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/squircle-fill.frag.qsb"
+        "${CMAKE_SOURCE_DIR}/shaders/squircle-fill.frag"
+    COMMAND Python3::Interpreter -I "${CMAKE_SOURCE_DIR}/scripts/symbols.py"
+        "${HORIZON_SF_SYMBOLS}" "${HORIZON_SHELL}/contents/lockscreen/icons"
     VERBATIM
 )
+
+# The SDDM login window: the greeter's shared parts and compiled shaders, with
+# the theme's own files. `scripts/manage.py sddm` stages it with copies of the
+# wallpaper and Kvantum configuration, then installs it as root.
+set(HORIZON_SDDM "${CMAKE_BINARY_DIR}/sddm/horizon")
+add_custom_target(horizon-sddm ALL
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${HORIZON_SDDM}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${HORIZON_SHELL}/contents/lockscreen" "${HORIZON_SDDM}"
+    COMMAND ${CMAKE_COMMAND} -E rm -f "${HORIZON_SDDM}/LockScreen.qml" "${HORIZON_SDDM}/LockUsers.qml"
+        "${HORIZON_SDDM}/HorizonGreeter.qml"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/sddm" "${HORIZON_SDDM}"
+    VERBATIM
+)
+add_dependencies(horizon-sddm horizon-shell)

@@ -1,0 +1,12 @@
+[SddmGreeterTheme]
+Name=Horizon
+Description=Liquid Glass login window, matching the Horizon lock screen
+Author=Rudraksh Tripathi
+License=GPL-2.0-or-later
+Type=sddm-theme
+Version=0.4.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=horizon
+Theme-API=2.0
+QtVersion=6

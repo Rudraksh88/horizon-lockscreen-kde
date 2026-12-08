@@ -13,6 +13,10 @@ ShaderEffect {
     property real darken: 0.5
     // Where to judge the backdrop, in the item's coordinates: itself by default.
     property rect probe: Qt.rect(0, 0, width, height)
+    // The probe in window coordinates instead: for items far apart, such as
+    // the menu bar's, which must all choose alike.
+    property bool windowProbe: false
+    readonly property real probeInWindow: windowProbe ? 1 : 0
     readonly property real shift: scene.shift
     readonly property size itemSize: Qt.size(width, height)
     readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)

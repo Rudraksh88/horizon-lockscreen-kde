@@ -27,6 +27,15 @@ layout(std140, binding = 0) uniform buf {
     float outline;
     float flipY;
     float shift;
+    // A vertical fade across the glyphs, for the clock's digit wipe: alpha
+    // rises from 0 at y = rampFrom to 1 at y = rampTo, as smootherstep rises,
+    // in logical pixels from the top of the glyphs' text box. `rampOn` 0
+    // leaves the glyphs opaque.
+    float rampOn;
+    float rampFrom;
+    float rampTo;
+    // How far below this item's top the glyphs' text box starts.
+    float rampOrigin;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D clear;
@@ -91,6 +100,17 @@ vec2 fineNormalAt(vec2 at) {
     vec2 y = vec2(0.0, 0.5) / effectSize;
     vec2 rise = vec2(texture(fine, at + x).a - texture(fine, at - x).a, texture(fine, at + y).a - texture(fine, at - y).a);
     return length(rise) > 1e-5 ? -normalize(rise) : vec2(0.0);
+}
+
+// The digit wipe's opacity at `y`: smootherstep, whose slope eases to nothing
+// at both ends, so the fade has no visible edge; dithered by a device pixel's
+// interleaved gradient noise against 8-bit banding over a long ramp.
+float rampAt(float y, vec2 device) {
+    if (rampOn < 0.5) return 1.0;
+    float t = clamp((y - rampFrom) / (rampTo - rampFrom), 0.0, 1.0);
+    float fade = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    float noise = fract(52.9829189 * fract(dot(device, vec2(0.06711056, 0.00583715))));
+    return clamp(fade + (noise - 0.5) / 255.0, 0.0, 1.0);
 }
 
 vec3 backdrop(sampler2D image, vec2 window, vec2 offset) {
@@ -194,5 +214,5 @@ void main() {
     // plusLighter: result = min(1, scene + specular). Colour without coverage adds.
     color += vec3(specular);
 
-    fragColor = vec4(color, alpha) * qt_Opacity;
+    fragColor = vec4(color, alpha) * qt_Opacity * rampAt(qt_TexCoord0.y * effectSize.y - rampOrigin, gl_FragCoord.xy);
 }

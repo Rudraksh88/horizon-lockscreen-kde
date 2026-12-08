@@ -25,6 +25,11 @@ Item {
     property real outerCenterStrength: 0.45
     property real outerCornerReach: 0.3
     property real inset: 1
+    // The corners' radius: a capsule by default; the painter caps it at 32.
+    property real radius: height / 2
+    // Light round the sides as well, as a share of the rim's: Kvantum's glass
+    // menus have it, the dock's capsules do not.
+    property real sideRim: 0
     readonly property bool glass: GraphicsInfo.api !== GraphicsInfo.Software
 
     ShaderEffect {
@@ -38,7 +43,7 @@ Item {
         readonly property real cornerExponent: surface.cornerExponent
         readonly property real inset: surface.inset
         readonly property real innerEdge: Math.max(surface.outerWidth * 1.5, 0.5)
-        readonly property real bodyRadius: Math.min(32, surface.height / 2)
+        readonly property real bodyRadius: Math.min(32, surface.radius, surface.height / 2)
         readonly property color fillColor: surface.fillColor
         readonly property real deepDepth: Math.max(0, Math.min(64, surface.deepDepth))
         readonly property real deepLight: surface.deepLight
@@ -51,12 +56,13 @@ Item {
         readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)
         // OpenGL's window coordinates start at the bottom.
         readonly property real flipY: GraphicsInfo.api === GraphicsInfo.OpenGL ? 1 : 0
+        readonly property real sideRim: surface.sideRim
         fragmentShader: Qt.resolvedUrl("glass-capsule.frag.qsb")
     }
     Rectangle {
         anchors.fill: parent
         visible: !surface.glass
-        radius: height / 2
+        radius: Math.min(surface.radius, height / 2)
         color: Qt.rgba(1, 1, 1, 0.16)
         border.color: Qt.rgba(1, 1, 1, 0.34)
     }

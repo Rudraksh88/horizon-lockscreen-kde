@@ -16,6 +16,14 @@ layout(std140, binding = 0) uniform buf {
     vec2 origin;
     vec2 extent;
     vec4 tint;
+    // The glyphs' digit wipe (glass-text.frag), in logical pixels from the
+    // top of the casting glyphs' text box, which lies `rampOrigin` below this
+    // item's top; `size` is this item's.
+    float rampOn;
+    float rampFrom;
+    float rampTo;
+    float rampOrigin;
+    vec2 size;
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -34,5 +42,10 @@ void main() {
         sum += weight * inside * texture(source, tap).a;
         total += weight;
     }
-    fragColor = tint * (sum / total) * qt_Opacity;
+    float fade = 1.0;
+    if (rampOn > 0.5) {
+        float t = clamp((qt_TexCoord0.y * size.y - rampOrigin - rampFrom) / (rampTo - rampFrom), 0.0, 1.0);
+        fade = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    }
+    fragColor = tint * (sum / total) * qt_Opacity * fade;
 }

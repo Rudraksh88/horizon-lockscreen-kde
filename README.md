@@ -1,12 +1,16 @@
 # Horizon Lock
 
 A cinematic Plasma lockscreen in a Liquid Glass style: a glass clock, avatar,
-and password field over your lock screen wallpaper. A native KWin effect blurs
-and shrinks the desktop, window blur included, into a curved fade on lock, then
-reverses the transition after KDE unlocks the session.
+and password field over your lock screen wallpaper, with a macOS-style menu
+bar of status items. A native KWin effect blurs and shrinks the desktop, window
+blur included, into a curved fade on lock, then reverses the transition after
+KDE unlocks the session. A matching SDDM theme is the login window.
 
-**Version 0.3.1: Liquid Glass greeter, lock screen wallpaper, window blur kept in
-the transition.** Verified on KWin / Plasma / KScreenLocker 6.7.0, Qt 6.11.1,
+**Version 0.4.0: rolling clock digits, a menu bar with input source, battery,
+Wi-Fi and power menus in the desktop's Kvantum style, the macOS login window's
+user list, SF Symbols, and an SDDM login window with a desktop session
+picker.** Version 0.3.1: Liquid Glass greeter, lock screen wallpaper, window
+blur kept in the transition. Verified on KWin / Plasma / KScreenLocker 6.7.0, Qt 6.11.1,
 Wayland. The effect has passed isolated GPU tests with two outputs and mixed
 scaling, and with this machine's third-party effects loaded. The real greeter
 successfully authenticated and exited in testing mode; its UI also passes
@@ -35,6 +39,14 @@ shaders. To build only the preview and shell assets, pass
 
 The greeter uses SF Pro Display and SF Pro Text when they are installed, and
 Inter otherwise.
+
+The greeter's glyphs are [SF Symbols](https://developer.apple.com/sf-symbols/),
+which are Apple's and are not part of this repository: the build renders them
+from a local [sfsymbols-svg](https://github.com/brendanballon/sfsymbols-svg)
+export (`scripts/symbols.py`). It looks in `~/Desktop/sfsymbols-svg-master/symbols`;
+point it elsewhere with `-DHORIZON_SF_SYMBOLS=/path/to/sfsymbols-svg/symbols`.
+Apple's license limits SF Symbols to Apple platforms: keep builds that include
+them for your own use.
 
 ## Install and activate
 
@@ -101,6 +113,13 @@ running the build it loaded first until you log out and back in. `activate`
 warns about this, and `status` reports it as `"effect_current": false`. The
 greeter QML, which starts afresh at each lock, needs no new session.
 
+To update only the greeter, for example after a QML change, while the effect
+stays loaded:
+
+```sh
+python3 scripts/manage.py install --shell-only
+```
+
 Restore, including from a terminal on another TTY if necessary:
 
 ```sh
@@ -133,6 +152,78 @@ local file or wallpaper package, with Crop (the default) or Stretch filling.
 Otherwise the transition keeps its horizon background until the greeter
 appears. It decodes the image in the background after a change, so the first
 lock straight after a change may not show it yet.
+
+## Menu bar, menus and users
+
+The top right holds the status items macOS's login window shows, vibrant as
+macOS draws its menu bar: plus-lighter, white light added to the wallpaper
+(min(1, S + D), through Qt Quick's zero-alpha additive path), or darkened
+over a light one, one choice for the whole bar:
+
+- Input source: the keyboard layout's short name. Its menu switches layouts,
+  and shows the on-screen keyboard where KWin has one.
+- Battery: SF Symbols' battery filled in proportion to the charge, with a bolt
+  while charging. Its menu gives the charge, power source and time remaining.
+  From Plasma's battery applet model; hidden without an internal battery.
+- Wi-Fi: the signal in three steps, slashed when off. Its menu turns Wi-Fi on
+  or off and lists networks in range; saved and open networks connect from
+  it, and new networks that need a password are listed but unavailable, since
+  a lock screen cannot show Plasma's password dialog. From Plasma's network
+  applet models; hidden without a Wi-Fi device.
+- Power: Sleep and Hibernate (through KScreenLocker, as Plasma's lock screen
+  sleeps), Restart, Shut Down and Log Out (Plasma's session management, without
+  its confirmation, which cannot show over a lock screen), and Login Window…,
+  which starts a new session at SDDM. Each appears when the session allows it.
+  Restart, Shut Down and Log Out need no password, as on macOS. An application
+  that asks to save its work stops them, out of sight behind the lock screen.
+
+Menus are Qt Quick Controls menus drawn as the desktop's Kvantum theme draws
+its QMenus: the greeter is a QGuiApplication and cannot host a QStyle, so
+`KvantumStyle.qml` reads the active theme's `.kvconfig` (the glass menu keys
+included) and KDE's menu font, and `GlassMenu` draws the body, rows,
+highlight and separators from them over the greeter's blurred wallpaper. As
+in a QMenu, rows keep a check column only when one of them can be checked,
+the highlight's corners are concentric with the body's, and the highlight
+leaves with the pointer.
+
+Avatars, and the back button, are the Glass Tray Control Center's circular
+pills (`glass-disc.frag`): blurred wallpaper under a light fill, the bell
+light and rim tinted by what lies beneath, and a plus-darker ring.
+
+With more than one account (from AccountsService), the field gains a back
+button, and Escape in an empty field shows the macOS login window's list of
+users: three to a column, with further columns side by side. Picking the
+locked user returns to the field; another user switches to their running
+session, or opens SDDM's login window.
+
+The clock rolls each changed digit over on its own: the new digit rises in
+from below as the old one rises out, through a soft band that sweeps up the
+digit (smootherstep, dithered against banding), and digits that change
+together start one after another.
+
+## Login window (SDDM)
+
+Desktop sessions (Plasma, Hyprland and so on) are chosen at login, which SDDM
+owns. Horizon's SDDM theme is the login window in the same style: the clock,
+the list of users, the field, and the menu bar with a desktop session picker
+added. Login Window… on the lock screen, and logging out, show it.
+
+```sh
+cmake --build build
+python3 scripts/manage.py sddm               # stage it, as yourself
+sddm-greeter-qt6 --test-mode --theme build/sddm/horizon   # preview in a window
+sudo python3 scripts/manage.py sddm-install  # install and select it
+sudo python3 scripts/manage.py sddm-restore  # remove it
+```
+
+SDDM runs as its own user, so staging copies the lock screen wallpaper, the
+Kvantum theme's `.kvconfig` and the menu font beside the theme; stage again
+after changing them, and after each build, which replaces the staged theme.
+`sddm-install` copies it to `/usr/share/sddm/themes/horizon` and selects it
+with `/etc/sddm.conf.d/zz-horizon.conf`, which sorts after the other drop-ins;
+`sddm-restore` removes both, and SDDM uses its configured theme again. The
+fonts and the user's picture must be readable system-wide, as
+`/usr/local/share/fonts` and AccountsService's icons are.
 
 ## Motion and authentication
 

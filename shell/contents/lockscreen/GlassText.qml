@@ -29,6 +29,12 @@ Item {
     property real shadow: 0.25
     property real shadowBlur: glyphs.font.pixelSize * 0.08
     property real shadowOffset: glyphs.font.pixelSize * 0.055
+    // A vertical fade across the glass, as GlassClock wipes a digit: opacity
+    // rises from 0 at y = rampFrom to 1 at y = rampTo, in this item's
+    // coordinates, along smootherstep. Off, the glass is opaque.
+    property bool ramped: false
+    property real rampFrom: 0
+    property real rampTo: 1
     readonly property bool effects: GraphicsInfo.api !== GraphicsInfo.Software
     // The field's deviation: the distance it resolves reaches 3 sigma, past the
     // bevel. The fine field's reaches past the rim at its widest, and turns only
@@ -136,6 +142,11 @@ Item {
         readonly property vector2d origin: Qt.vector2d(-glass.shadowMargin / glyphs.width, -glass.shadowMargin / glyphs.height)
         readonly property vector2d extent: Qt.vector2d(width / glyphs.width, height / glyphs.height)
         readonly property vector4d tint: Qt.vector4d(1, 1, 1, 1)
+        readonly property real rampOn: 0
+        readonly property real rampFrom: 0
+        readonly property real rampTo: 1
+        readonly property real rampOrigin: 0
+        readonly property vector2d size: Qt.vector2d(width, height)
         fragmentShader: Qt.resolvedUrl("glass-shadow.frag.qsb")
     }
     ShaderEffect {
@@ -154,6 +165,12 @@ Item {
         readonly property vector2d origin: Qt.vector2d(0, 0)
         readonly property vector2d extent: Qt.vector2d(1, 1)
         readonly property vector4d tint: Qt.vector4d(0, 0, 0, glass.shadow)
+        // The casting glyphs' ramp: the shadow here fell from shadowOffset above.
+        readonly property real rampOn: glass.ramped ? 1 : 0
+        readonly property real rampFrom: glass.rampFrom
+        readonly property real rampTo: glass.rampTo
+        readonly property real rampOrigin: glass.pad + glass.shadowMargin
+        readonly property vector2d size: Qt.vector2d(width, height)
         fragmentShader: Qt.resolvedUrl("glass-shadow.frag.qsb")
     }
     ShaderEffect {
@@ -182,6 +199,10 @@ Item {
         readonly property real outline: glass.outline
         // OpenGL's window coordinates start at the bottom.
         readonly property real flipY: GraphicsInfo.api === GraphicsInfo.OpenGL ? 1 : 0
+        readonly property real rampOn: glass.ramped ? 1 : 0
+        readonly property real rampFrom: glass.rampFrom
+        readonly property real rampTo: glass.rampTo
+        readonly property real rampOrigin: glass.pad
         fragmentShader: Qt.resolvedUrl("glass-text.frag.qsb")
     }
 }
