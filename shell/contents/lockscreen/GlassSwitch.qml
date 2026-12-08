@@ -4,16 +4,18 @@ import QtQuick.Effects
 
 // A switch as macOS 26 draws one: a capsule track in the accent colour when
 // on and a quiet fill when off, and a white knob, a capsule wider than it is
-// tall, lifted by a soft shadow, that slides across. Display only: the menu
-// row it sits in takes the click.
+// tall, lifted by a soft shadow, that slides across. Its proportions are the
+// Liquid Glass switch's, 63 x 28 with a 37 x 24 knob, scaled to its height.
+// Display only: the menu row it sits in takes the click.
 Item {
     id: toggle
     property bool checked: false
     // The Control Center's accent (glasstray's AccentColor default).
     property color accent: Qt.rgba(10 / 255, 132 / 255, 1, 1)
-    readonly property real knobInset: 2
-    implicitWidth: 34
+    readonly property real unit: height / 28
+    readonly property real knobInset: 2 * unit
     implicitHeight: 20
+    implicitWidth: Math.round(implicitHeight * 63 / 28)
 
     Rectangle {
         anchors.fill: parent
@@ -30,8 +32,8 @@ Item {
     }
     Rectangle {
         id: knob
-        width: Math.round(toggle.width * 0.62)
-        height: toggle.height - 2 * toggle.knobInset
+        width: 37 * toggle.unit
+        height: 24 * toggle.unit
         radius: height / 2
         y: toggle.knobInset
         x: toggle.checked ? toggle.width - width - toggle.knobInset : toggle.knobInset

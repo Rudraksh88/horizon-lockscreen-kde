@@ -167,7 +167,7 @@ class InstallationTest(unittest.TestCase):
         lockscreen.mkdir(parents=True)
         for shader in ("horizon.frag.qsb", "glass.frag.qsb", "glass-text.frag.qsb", "glass-field.frag.qsb", "glass-shadow.frag.qsb",
                        "glass-capsule.frag.qsb", "vibrant-pill.frag.qsb", "vibrant-text.frag.qsb",
-                       "glass-disc.frag.qsb", "squircle-fill.frag.qsb"):
+                       "glass-disc.frag.qsb", "squircle-fill.frag.qsb", "plus-lighter.frag.qsb"):
             (lockscreen / shader).write_bytes(b"qsb")
         (lockscreen / "LockScreen.qml").write_text("// new greeter\n")
         (build / "horizon-build.json").write_text('{"kwin": "6.7.0", "version": "0.4.0"}')

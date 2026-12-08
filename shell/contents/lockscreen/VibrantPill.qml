@@ -11,6 +11,8 @@ ShaderEffect {
     property real pillHeight: 30
     property real lift: 0.14
     property real cornerExponent: -1 / Math.log2(0.5 + 0.375 * 0.6073)
+    // A capsule by default; smaller, a squircle-cornered rectangle.
+    property real radius: pillHeight / 2
     readonly property size pillSize: Qt.size(pillWidth, pillHeight)
     property real padding: 1
     x: -padding

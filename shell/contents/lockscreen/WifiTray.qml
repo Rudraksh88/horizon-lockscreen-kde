@@ -58,6 +58,7 @@ TrayButton {
         onAboutToShow: if (tray.wirelessOn) handler.requestScan()
         GlassMenuItem {
             bold: true
+            plain: true
             text: qsTr("Wi-Fi")
             trailing: Component {
                 GlassSwitch { checked: tray.wirelessOn }

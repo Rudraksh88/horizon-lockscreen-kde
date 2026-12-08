@@ -69,9 +69,13 @@ Item {
                     }
                 }
                 background: Item {
+                    // A squircle-cornered rectangle, on the menus' corner (Rancho's
+                    // menu_squircle_k), not a capsule.
                     VibrantPill {
                         pillWidth: parent.width
                         pillHeight: parent.height
+                        radius: 16
+                        cornerExponent: KvantumStyle.cornerExponent
                         lift: row.down ? 0.2 : 0.14
                         opacity: row.hovered || row.visualFocus || row.down ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutQuad } }

@@ -65,6 +65,8 @@ add_custom_target(horizon-shell ALL
         "${CMAKE_SOURCE_DIR}/shaders/glass-disc.frag"
     COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/squircle-fill.frag.qsb"
         "${CMAKE_SOURCE_DIR}/shaders/squircle-fill.frag"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/plus-lighter.frag.qsb"
+        "${CMAKE_SOURCE_DIR}/shaders/plus-lighter.frag"
     COMMAND Python3::Interpreter -I "${CMAKE_SOURCE_DIR}/scripts/symbols.py"
         "${HORIZON_SF_SYMBOLS}" "${HORIZON_SHELL}/contents/lockscreen/icons"
     VERBATIM

@@ -16,14 +16,16 @@ layout(std140, binding = 0) uniform buf {
     float padding;
     float cornerExponent;
     float lift;
+    // The corners' radius: a capsule when it reaches half the height.
+    float radius;
 };
 
 float capsuleDistance(vec2 p, vec2 halfSize) {
-    float radius = min(halfSize.x, halfSize.y);
-    vec2 q = abs(p) - halfSize + radius;
+    float r = min(radius, min(halfSize.x, halfSize.y));
+    vec2 q = abs(p) - halfSize + r;
     vec2 outside = max(q, vec2(0.0));
     float corner = pow(pow(outside.x, cornerExponent) + pow(outside.y, cornerExponent), 1.0 / cornerExponent);
-    return corner + min(max(q.x, q.y), 0.0) - radius;
+    return corner + min(max(q.x, q.y), 0.0) - r;
 }
 
 // Straight-edge pixel coverage of distance < 0.

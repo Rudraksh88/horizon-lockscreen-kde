@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
 
@@ -14,6 +15,13 @@ T.MenuItem {
     property bool bold: false
     property bool separator: false
     property bool shown: true
+    // Takes clicks without a highlight: a heading row that holds a control,
+    // such as Wi-Fi's switch.
+    property bool plain: false
+    // Inactive text, the disabled rows' and the info rows', is vibrant: light
+    // added to the glass (plus-lighter), as the desktop's Kvantum menus draw it.
+    readonly property bool vibrantText: !separator && !heading && (info || !enabled)
+        && GraphicsInfo.api !== GraphicsInfo.Software
     // Shown at the right of the row, if set.
     property Component trailing: null
     // Kvantum's row: the check column, then the text, at these insets. As in a
@@ -42,11 +50,18 @@ T.MenuItem {
         visible: !row.separator
         text: row.text
         font: row.font
-        color: row.heading || row.info ? KvantumStyle.text : !row.enabled ? KvantumStyle.disabledText : row.highlighted ? KvantumStyle.focusText : KvantumStyle.text
-        opacity: row.info ? 0.7 : row.enabled || row.heading ? 1 : KvantumStyle.disabledOpacity
+        color: row.vibrantText ? "white" : row.heading || row.info ? KvantumStyle.text : !row.enabled ? KvantumStyle.disabledText : row.highlighted ? KvantumStyle.focusText : KvantumStyle.text
+        opacity: row.vibrantText ? 1 : row.info ? 0.7 : row.enabled || row.heading ? 1 : KvantumStyle.disabledOpacity
         elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
+        layer.enabled: row.vibrantText
+        layer.smooth: true
+        layer.effect: PlusLighter {
+            // Info at the strength of secondary text; disabled at the theme's
+            // disabled text alpha over its disabled opacity.
+            intensity: row.info ? 0.62 : Math.min(1, KvantumStyle.disabledText.a / KvantumStyle.disabledOpacity * 0.75)
+        }
     }
 
     indicator: SymbolIcon {
@@ -83,7 +98,7 @@ T.MenuItem {
             y: KvantumStyle.highlightVMargin - padding
             width: boxSize.x + 2 * padding
             height: boxSize.y + 2 * padding
-            visible: row.highlighted && row.enabled
+            visible: row.highlighted && row.enabled && !row.plain
             fragmentShader: Qt.resolvedUrl("squircle-fill.frag.qsb")
         }
         Loader {
