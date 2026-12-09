@@ -14,7 +14,7 @@ import sys
 
 SYMBOLS = [
     "keyboard", "wifi", "wifi.slash", "wifi.exclamationmark", "power",
-    "checkmark", "chevron.left", "chevron.right", "arrow.right.circle.fill",
+    "checkmark", "chevron.left", "chevron.right",
     "arrow.left.circle.fill", "lock.fill", "person.fill", "person.2.fill",
 ]
 # Symbols split into their subpaths, framed like the whole symbol.
