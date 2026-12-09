@@ -7,40 +7,57 @@ import QtQuick
 // sweeps up the digit: the old digit wipes out above it, its bottom first, and
 // the new one wipes in below it, its bottom first. As on macOS, the two never
 // show at once anywhere: each fades over its own soft edge, and an empty gap
-// lies between the edges. The old digit rises a little on its way out and the
-// new one rises into place. Digits that change together start one after
-// another, left to right.
+// lies between the edges. The old digit rises on its way out and the new one
+// rises into place with a slight overbounce, settling at exact y = 0. Digits
+// that change together start one after another, left to right.
 //
-// Measured on macOS's lock screen: the edges about half the digit's height
-// apart, each fading over about a third of it, and the digits rising about
-// 7% of it.
-//
-// The digits keep their proportional widths, yet nothing that does not change
-// moves, as on macOS: the clock is laid out from its separator (the colon),
-// which stays put, with the hours set leftward from it and the minutes
-// rightward. A changed digit swaps in place, the old one wiping out where it
-// stood and the new one wiping in where it belongs. Only an unchanged digit
-// whose neighbour changed width slides, easing in and out over its
-// neighbour's roll. Every glyph rests on a device pixel, so none blurs.
+// The whole time string is visually centered horizontally on the clock, with
+// the colon centered vertically to the digits' bounding box. When the string's
+// width changes, unchanged characters slide together as a single unit so
+// spacing never drifts apart. Every glyph rests on a device pixel.
 Item {
     id: clock
     required property Backdrop backdrop
     required property Item clearBackdrop
     property string text: ""
     property font font
-    // How long one digit's roll takes, and how much later the next one starts.
-    property int duration: 600
-    property int stagger: 90
-    // How far a digit rises on its way in or out; as shares of the digit's
-    // height, how far each digit's edge fades, and the gap between the old
-    // digit's edge and the new one's, which must be at least the fade for the
-    // two never to overlap.
-    property real travel: digitHeight * 0.07
-    property real softness: 0.34
-    property real gap: 0.5
-    // The roll's pace: quick off the mark, then a long, soft landing as the
-    // new digit's top fills in.
-    readonly property list<real> curve: [0.32, 0.0, 0.2, 1.0, 1.0, 1.0]
+
+    // --- TEMPORARY STRESS TEST (set stressTest: false or remove when done) ---
+    property bool stressTest: false
+    property int testInterval: 800 // ms; drop to ~250 to test mid-roll interruptions
+    property int testStep: 1       // 1 = tick every minute; 61 = roll all digits each tick
+    property int _testMinutes: 55  // 55 = 12:55 (hits 12:59 -> 1:00 slot retire in 5 ticks)
+                                   // 595 = 9:55 (hits 9:59 -> 10:00 slot add in 5 ticks)
+    readonly property string _testText: {
+        const total = ((_testMinutes % 720) + 720) % 720;
+        const h = Math.floor(total / 60) || 12;
+        const m = total % 60;
+        return h + ":" + (m < 10 ? "0" : "") + m;
+    }
+    Timer {
+        running: clock.stressTest && clock.ready
+        interval: clock.testInterval
+        repeat: true
+        onTriggered: clock._testMinutes = (clock._testMinutes + clock.testStep) % 720
+    }
+    readonly property string displayText: stressTest ? _testText : text
+    // -------------------------------------------------------------------------
+
+    // How long one digit's wipe takes, and how much later the next one starts.
+    property int duration: 480
+    property int stagger: 60
+    // How far a digit rises across its visible phase; as shares of the digit's
+    // height, how far each edge fades and the separation between the old
+    // digit's edge and the new one's.
+    property real travel: digitHeight * 0.12
+    property real softness: 0.40
+    property real gap: 1.05
+    // OutBack overshoot for the incoming digit's vertical settle
+    // (0 = no bounce, 1.7 = subtle, 2.1 = natural macOS feel, 2.6 = springier).
+    property real overshoot: 2.1
+    // Quick launch through the wipe handoff, then a long, soft deceleration as
+    // the new digit's top fills in.
+    readonly property list<real> curve: [0.22, 0.0, 0.18, 1.0, 1.0, 1.0]
     // Glass settings for every slot.
     property real shadow: 0.25
     readonly property real digitHeight: Math.max(1, -digitBox.y)
@@ -50,12 +67,10 @@ Item {
     property bool animated: false
     property bool ready: false
     property list<Item> slots: []
-    // How far the text reaches either side of the separator's centre.
-    property real leftExtent: 0
-    property real rightExtent: 0
+    // Symmetric total width around the visual centre of the string.
+    property real contentWidth: 0
 
-    // Symmetric about the separator, so centring the clock centres it.
-    implicitWidth: 2 * Math.ceil(Math.max(leftExtent, rightExtent))
+    implicitWidth: contentWidth
     implicitHeight: metrics.height
 
     FontMetrics { id: metrics; font: clock.font }
@@ -65,9 +80,17 @@ Item {
         void metrics.font;
         return metrics.tightBoundingRect("0123456789");
     }
+    // Vertical shift that centers ":" to the digits' tight bounding box.
+    readonly property rect colonBox: {
+        void metrics.font;
+        return metrics.tightBoundingRect(":");
+    }
+    readonly property real colonOffsetY: colonBox.height > 0
+        ? snap((digitBox.y + digitBox.height / 2) - (colonBox.y + colonBox.height / 2))
+        : 0
 
-    // The separator's centre, on a device pixel of the window: the slots hang
-    // from it. Wherever the clock is centred, this lands on the same pixel.
+    // The clock's visual centre, snapped to a device pixel of the window:
+    // slots are positioned symmetrically around this origin.
     Item {
         id: stage
         readonly property real centre: clock.width / 2
@@ -83,39 +106,31 @@ Item {
     function snap(value: real): real {
         return Math.round(value * dpr) / dpr;
     }
-    // Where each character of `value` starts, from the separator's centre (the
-    // first character that is not a digit; the text's middle without one),
-    // kerned against its neighbours, and how far the text reaches either side.
-    // Each side is measured from the separator outward alone, so the hours
-    // never move the minutes, nor the minutes the hours.
+
+    // Where each character of `value` starts, relative to the visual horizontal
+    // centre of the full string's tight bounding box, kerned against its
+    // neighbours.
     function layout(value: string): var {
-        let anchor = -1;
-        for (let i = 0; i < value.length && anchor < 0; ++i)
-            if (value.charAt(i) < "0" || value.charAt(i) > "9") anchor = i;
+        if (value.length === 0)
+            return { x: [], width: 0 };
+        const tight = metrics.tightBoundingRect(value);
+        const advance = metrics.advanceWidth(value);
+        const visualCenter = tight.width > 0 ? (tight.x + tight.width / 2) : (advance / 2);
         const x = [];
-        if (anchor < 0) {
-            const total = metrics.advanceWidth(value);
-            for (let i = 0; i < value.length; ++i)
-                x.push(snap(metrics.advanceWidth(value.slice(0, i + 1)) - metrics.advanceWidth(value.charAt(i)) - total / 2));
-            return { x: x, left: total / 2, right: total / 2 };
-        }
-        const separator = metrics.advanceWidth(value.charAt(anchor));
         for (let i = 0; i < value.length; ++i) {
-            // From the separator's start: back over the hours, on over the minutes.
-            const start = i <= anchor
-                ? -(metrics.advanceWidth(value.slice(i, anchor + 1)) - separator)
-                : metrics.advanceWidth(value.slice(anchor, i + 1)) - metrics.advanceWidth(value.charAt(i));
-            x.push(snap(start - separator / 2));
+            const pen = metrics.advanceWidth(value.slice(0, i + 1)) - metrics.advanceWidth(value.charAt(i));
+            x.push(snap(pen - visualCenter));
         }
+        const leftHalf = Math.max(visualCenter, tight.width / 2);
+        const rightHalf = Math.max(advance - visualCenter, tight.width / 2);
         return {
             x: x,
-            left: metrics.advanceWidth(value.slice(0, anchor + 1)) - separator / 2,
-            right: metrics.advanceWidth(value.slice(anchor)) - separator / 2
+            width: 2 * Math.ceil(Math.max(leftHalf, rightHalf))
         };
     }
 
     function update(): void {
-        const next = text;
+        const next = displayText;
         const placed = layout(next);
         const old = Array.from(slots);
         const kept = [];
@@ -124,43 +139,55 @@ Item {
         let order = 0;
         for (let i = 0; i < extra; ++i) {
             // Gone at the left: wiped out where it stands, then removed.
-            old[i].retire(order++ * stagger);
+            if (animated)
+                old[i].retire(order++ * stagger);
+            else
+                old[i].destroy();
         }
         // Which slots roll, and when.
         const delays = [];
+        let firstDelay = -1;
         for (let i = 0; i < next.length; ++i) {
             const slot = i + extra >= 0 ? old[i + extra] : null;
-            delays.push(animated && (!slot || slot.glyph !== next.charAt(i)) ? order++ * stagger : -1);
+            const d = animated && (!slot || slot.glyph !== next.charAt(i)) ? order++ * stagger : -1;
+            delays.push(d);
+            if (d >= 0 && firstDelay < 0) firstDelay = d;
         }
+        // All unchanged slots that reposition slide together with the same
+        // delay so relative spacing never stretches or drifts apart.
+        const slideDelay = animated ? Math.max(0, firstDelay) : -1;
         for (let i = 0; i < next.length; ++i) {
             let slot = i + extra >= 0 ? old[i + extra] : null;
-            if (!slot)
-                slot = slotComponent.createObject(stage, { x: placed.x[i], glyph: animated ? "" : next.charAt(i) });
+            if (!slot) {
+                slot = slotComponent.createObject(stage, {
+                    x: placed.x[i],
+                    target: placed.x[i],
+                    glyph: animated ? "" : next.charAt(i)
+                });
+            }
             if (slot.glyph !== next.charAt(i)) {
-                slot.change(next.charAt(i), Math.max(0, delays[i]), placed.x[i]);
-            } else if (Math.abs(slot.target - placed.x[i]) > 0.01) {
-                // Unchanged but pushed aside: slides with the nearest roll.
-                let delay = 0;
-                for (let d = 1; d < next.length; ++d) {
-                    const near = [delays[i - d], delays[i + d]].filter(value => value !== undefined && value >= 0);
-                    if (near.length > 0) { delay = Math.min(...near); break; }
-                }
-                slot.slide(placed.x[i], animated ? delay : -1);
+                if (animated)
+                    slot.change(next.charAt(i), Math.max(0, delays[i]), placed.x[i]);
+                else
+                    slot.setImmediate(next.charAt(i), placed.x[i]);
+            } else if (Math.abs(slot.target - placed.x[i]) > 0.01
+                       || (!slot.isSliding && Math.abs(slot.x - placed.x[i]) > 0.01)) {
+                slot.slide(placed.x[i], slideDelay);
             }
             kept.push(slot);
         }
         slots = kept;
-        leftExtent = placed.left;
-        rightExtent = placed.right;
+        contentWidth = placed.width;
         animated = true;
     }
-    onTextChanged: if (ready) update()
+    onDisplayTextChanged: if (ready) update()
+
     // A new font or screen: every slot where it belongs, at once.
     function place(): void {
-        const placed = layout(text);
-        for (let i = 0; i < slots.length; ++i) slots[i].slide(placed.x[i], -1);
-        leftExtent = placed.left;
-        rightExtent = placed.right;
+        const placed = layout(displayText);
+        const count = Math.min(slots.length, placed.x.length);
+        for (let i = 0; i < count; ++i) slots[i].slide(placed.x[i], -1);
+        contentWidth = placed.width;
     }
     Connections {
         target: metrics
@@ -178,31 +205,62 @@ Item {
             property string outgoing: ""
             // Where the rolling-out character stood, from the slot.
             property real outgoingX: 0
-            // Where the slot is headed.
-            property real target: x
+            // Where the slot is headed (never bound to x).
+            property real target: 0
             property real progress: 1
+            property real inSlide: 1
             property bool retiring: false
-            readonly property bool rolling: progress < 1 || roll.running
+            readonly property bool rolling: progress < 1 || inSlide < 1 || roll.running
+            readonly property bool isSliding: sliding.running
+
+            // Vertically center ":" to the digits' bounding box.
+            readonly property real baseY: glyph === ":" ? clock.colonOffsetY : 0
+            readonly property real outgoingBaseY: outgoing === ":" ? clock.colonOffsetY : 0
+
+            // Extra clearance for curved digit overshoot, rim, and overbounce.
+            readonly property real margin: clock.digitHeight * 0.06
             // Half of each edge's fade, and half the gap between the edges.
-            readonly property real band: clock.softness * clock.digitHeight / 2
+            readonly property real band: Math.max(0.5, clock.softness * clock.digitHeight / 2)
             readonly property real half: Math.max(clock.gap, clock.softness) * clock.digitHeight / 2
-            // The line midway between the edges: from where the old digit is
-            // still whole and the new one not yet begun, to where the old one
-            // is gone and the new one whole.
-            readonly property real line: clock.baselineY + half + band
-                - (clock.digitHeight + 2 * half + 2 * band) * progress
+            readonly property real lineStart: clock.baselineY + margin + half + band
+            readonly property real lineEnd: clock.baselineY - clock.digitHeight - margin - half - band
+            readonly property real span: Math.max(1, lineStart - lineEnd)
+            // The line midway between the edges, sweeping upward across the glyph.
+            readonly property real line: lineStart - span * progress
+
+            // Remap progress to the outgoing digit's visible window so it
+            // completes its upward travel before vanishing.
+            readonly property real outEnd: Math.max(0.01, Math.min(1,
+                (clock.digitHeight + 2 * margin + 2 * band + clock.travel) / span))
+            readonly property real outProgress: Math.min(1, progress / outEnd)
+
             height: clock.height
 
+            function settle(): void {
+                if (roll.running) roll.stop();
+                progress = 1;
+                inSlide = 1;
+                outgoing = "";
+                outgoingX = 0;
+            }
+            function setImmediate(next: string, place: real): void {
+                settle();
+                if (sliding.running) sliding.stop();
+                glyph = next;
+                x = place;
+                target = place;
+            }
             // A new character at `place`: the old one stays where it stood.
             function change(next: string, delay: int, place: real): void {
-                if (roll.running) roll.complete();
-                if (sliding.running) sliding.complete();
+                settle();
+                if (sliding.running) sliding.stop();
                 outgoing = glyph;
                 outgoingX = x - place;
                 glyph = next;
                 x = place;
                 target = place;
                 progress = 0;
+                inSlide = 0;
                 pause.duration = delay;
                 roll.start();
             }
@@ -221,24 +279,25 @@ Item {
                 sliding.start();
             }
 
-            // Rising in, below the line.
+            // Rising in below the line with subtle OutBack overbounce;
+            // guaranteed exact baseY (0 for digits) at rest.
             GlassText {
-                y: clock.travel * (1 - slot.progress)
+                y: slot.baseY + (slot.rolling ? clock.travel * (1 - slot.inSlide) : 0)
                 visible: text.length > 0
                 backdrop: clock.backdrop
                 clearBackdrop: clock.clearBackdrop
                 text: slot.glyph
                 font: clock.font
                 shadow: clock.shadow
-                ramped: slot.rolling
+                ramped: slot.progress < 1
                 rampFrom: slot.line + slot.half - slot.band - y
                 rampTo: slot.line + slot.half + slot.band - y
             }
-            // Rising out, above the line, where it stood.
+            // Rising out above the line, where it stood.
             GlassText {
                 x: slot.outgoingX
-                y: -clock.travel * slot.progress
-                visible: slot.rolling && text.length > 0
+                y: slot.outgoingBaseY - clock.travel * slot.outProgress
+                visible: slot.progress < 1 && text.length > 0
                 backdrop: clock.backdrop
                 clearBackdrop: clock.clearBackdrop
                 text: slot.outgoing
@@ -251,25 +310,43 @@ Item {
             SequentialAnimation {
                 id: roll
                 PauseAnimation { id: pause; duration: 0 }
-                NumberAnimation {
-                    target: slot
-                    property: "progress"
-                    from: 0
-                    to: 1
-                    duration: clock.duration
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: clock.curve
+                ParallelAnimation {
+                    // Monotonic wipe sweep.
+                    NumberAnimation {
+                        target: slot
+                        property: "progress"
+                        from: 0
+                        to: 1
+                        duration: clock.duration
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: clock.curve
+                    }
+                    // Incoming translate: starts just before the bottom edge
+                    // enters, overshoots baseline slightly, settles to exact 0.
+                    SequentialAnimation {
+                        PauseAnimation { duration: Math.round(clock.duration * 0.22) }
+                        NumberAnimation {
+                            target: slot
+                            property: "inSlide"
+                            from: 0
+                            to: 1
+                            duration: Math.round(clock.duration * 0.86)
+                            easing.type: Easing.OutBack
+                            easing.overshoot: clock.overshoot
+                        }
+                    }
                 }
                 ScriptAction {
                     script: {
+                        slot.progress = 1;
+                        slot.inSlide = 1;
                         slot.outgoing = "";
                         slot.outgoingX = 0;
                         if (slot.retiring) slot.destroy();
                     }
                 }
             }
-            // A slide eases in and out, its middle under the neighbour's
-            // wipe, and ends on the device pixel it was snapped to.
+            // A slide eases in and out, and ends on the snapped device pixel.
             SequentialAnimation {
                 id: sliding
                 PauseAnimation { id: slideWait; duration: 0 }
@@ -279,6 +356,9 @@ Item {
                     property: "x"
                     duration: clock.duration
                     easing.type: Easing.InOutSine
+                }
+                ScriptAction {
+                    script: slot.x = slot.target
                 }
             }
         }
