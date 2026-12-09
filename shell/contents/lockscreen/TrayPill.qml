@@ -77,7 +77,7 @@ Item {
         // capsule would turn oval.
         radius: pillHeight * 0.42 - 2
         cornerExponent: KvantumStyle.cornerExponent
-        lift: pill.held && (pill.held.menuOpen || pill.held.down) ? 0.17 : 0.14
+        lift: pill.held && (pill.held.menuOpen || pill.held.down) ? 0.122 : 0.101
         transformOrigin: Item.Center
         scale: 1 + 0.2 * pill.blob
         opacity: pill.lit ? pill.bar.opacity : 0
