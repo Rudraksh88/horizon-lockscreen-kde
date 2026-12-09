@@ -8,12 +8,18 @@ Image {
     property string name: ""
     property real glyphHeight: 16
     readonly property real aspect: implicitHeight > 0 ? implicitWidth / implicitHeight : 1
+    // Whole device pixels, rasterised at exactly that size and drawn one to
+    // one, so the outline is never resampled.
+    // The window's own ratio: on Wayland at a fractional scale the screen
+    // reports the output's whole-number scale instead.
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
+    readonly property int pixelHeight: Math.max(1, Math.round(glyphHeight * dpr))
+    readonly property int pixelWidth: Math.max(1, Math.round(pixelHeight * aspect))
     source: name.length > 0 ? Qt.resolvedUrl("icons/" + name + ".svg") : ""
-    height: glyphHeight
-    width: Math.round(glyphHeight * aspect * 4) / 4
-    // Rasterised at the screen's density, so the outline stays crisp.
-    sourceSize.height: Math.ceil(glyphHeight * Screen.devicePixelRatio)
-    fillMode: Image.PreserveAspectFit
+    height: pixelHeight / dpr
+    width: pixelWidth / dpr
+    sourceSize.height: pixelHeight
+    fillMode: Image.Stretch
     smooth: true
     asynchronous: false
 }

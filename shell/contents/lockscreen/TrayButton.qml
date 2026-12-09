@@ -24,14 +24,46 @@ T.AbstractButton {
         return Qt.rect(at.x, at.y, probeItem.width, probeItem.height);
     }
     property GlassMenu menu: null
+    // Coloured pixels drawn as they are instead of vibrant (Vibrancy): for
+    // glyphs that carry colour, such as a low battery's red. Off for type,
+    // whose antialiasing can carry colour fringes.
+    property bool keepColour: false
     property string label: ""
     property string fontFamily: Qt.fontFamilies().includes("SF Pro Text") ? "SF Pro Text" : "Inter"
     default property alias glyphs: glyphRow.data
     readonly property bool menuOpen: menu !== null && menu.visible
     signal menuClosed()
 
-    implicitWidth: leftPadding + rightPadding + implicitContentWidth
-    implicitHeight: 26
+    // Every glyph, the label and the layer they share rest on whole device
+    // pixels, so none is resampled: at a fractional scale a glyph or layer half
+    // a device pixel off blurs. The layer's place in the window comes from
+    // the same ancestors the probe follows.
+    // The window's own ratio: on Wayland at a fractional scale the screen
+    // reports the output's whole-number scale instead.
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
+    function snap(value: real): real {
+        return Math.round(value * dpr) / dpr;
+    }
+    function snapUp(value: real): real {
+        return Math.ceil(value * dpr - 0.001) / dpr;
+    }
+    readonly property point gridOffset: {
+        void Window.width;
+        void Window.height;
+        void x;
+        void y;
+        if (probeItem) {
+            void probeItem.x;
+            void probeItem.y;
+            void probeItem.width;
+            void probeItem.height;
+        }
+        const at = mapToItem(null, leftPadding, topPadding);
+        return Qt.point(snap(at.x) - at.x, snap(at.y) - at.y);
+    }
+
+    implicitWidth: snapUp(leftPadding + rightPadding + implicitContentWidth)
+    implicitHeight: snapUp(26)
     leftPadding: 9
     rightPadding: 9
     hoverEnabled: true
@@ -39,30 +71,39 @@ T.AbstractButton {
     Accessible.role: Accessible.ButtonMenu
 
     contentItem: Row {
-        spacing: 6
+        spacing: button.snap(6)
+        transform: Translate { x: button.gridOffset.x; y: button.gridOffset.y }
         layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
         layer.smooth: true
         layer.effect: Vibrancy {
             scene: button.backdrop
-            lift: 0.92
-            darken: 0.7
+            lift: 0.7
+            darken: 0.49
             windowProbe: button.probeItem !== null
             probe: button.probeItem ? button.probeRect : Qt.rect(0, 0, width, height)
-            // A low battery's red and amber.
-            keepColour: true
+            keepColour: button.keepColour
         }
         Text {
-            anchors.verticalCenter: parent.verticalCenter
+            id: labelText
+            // The label's ink centred on the glyphs' centre line, not its line
+            // box, whose descent would lift it.
+            readonly property rect ink: {
+                void labelMetrics.font;
+                return labelMetrics.tightBoundingRect(text);
+            }
+            y: button.snap(button.availableHeight / 2 - (baselineOffset + ink.y + ink.height / 2))
+            width: button.snapUp(implicitWidth)
             visible: button.label.length > 0
             text: button.label
             color: "white"
             font { family: button.fontFamily; pixelSize: 14; weight: Font.Medium }
             textFormat: Text.PlainText
+            FontMetrics { id: labelMetrics; font: labelText.font }
         }
         Row {
             id: glyphRow
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 5
+            y: button.snap((button.availableHeight - height) / 2)
+            spacing: button.snap(5)
         }
     }
     background: Item {

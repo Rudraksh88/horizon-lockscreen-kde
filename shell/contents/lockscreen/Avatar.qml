@@ -51,7 +51,7 @@ GlassDisc {
         layer.effect: Vibrancy {
             scene: avatar.backdrop
             lift: 0.85
-            darken: 0.6
+            darken: 0.42
         }
     }
 }

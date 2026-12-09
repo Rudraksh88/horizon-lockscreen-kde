@@ -233,7 +233,7 @@ Item {
                 layer.effect: Vibrancy {
                     scene: backdrop
                     lift: 0.9
-                    darken: 0.65
+                    darken: 0.46
                     probe: Qt.rect(login.vibrantArea.x - nameLabel.x, login.vibrantArea.y - nameLabel.y,
                                    login.vibrantArea.width, login.vibrantArea.height)
                 }
@@ -251,7 +251,7 @@ Item {
                     layer.effect: Vibrancy {
                         scene: backdrop
                         lift: 1
-                        darken: 0.7
+                        darken: 0.49
                         probe: Qt.rect(login.vibrantArea.x - field.x, login.vibrantArea.y - field.y,
                                        login.vibrantArea.width, login.vibrantArea.height)
                     }
@@ -381,7 +381,7 @@ Item {
                     layer.effect: Vibrancy {
                         scene: backdrop
                         lift: 0.9
-                        darken: 0.6
+                        darken: 0.42
                     }
                 }
             }

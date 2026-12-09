@@ -12,6 +12,8 @@ TrayButton {
     readonly property bool full: battery.state === 3 || (battery.pluggedIn && battery.percent >= 100)
     readonly property bool available: battery.hasInternalBatteries
     visible: available
+    // A low battery's red and amber.
+    keepColour: true
     Accessible.name: qsTr("Battery at %1%").arg(battery.percent)
 
     BatteryControlModel { id: battery }

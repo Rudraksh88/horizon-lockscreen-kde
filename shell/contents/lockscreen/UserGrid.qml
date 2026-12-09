@@ -63,7 +63,7 @@ Item {
                         layer.effect: Vibrancy {
                             scene: grid.backdrop
                             lift: 0.9
-                            darken: 0.65
+                            darken: 0.46
                             probe: Qt.rect(-row.x - row.leftPadding - 58, -row.y, grid.width, grid.height)
                         }
                     }

@@ -62,7 +62,10 @@ Item {
     property real shadow: 0.25
     readonly property real digitHeight: Math.max(1, -digitBox.y)
     readonly property real baselineY: metrics.ascent
-    readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
+    // The window's own ratio: on Wayland at a fractional scale the screen
+    // reports the output's whole-number scale instead.
+    readonly property real dpr: Window.window && Window.window.devicePixelRatio > 0
+        ? Window.window.devicePixelRatio : Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
     // Whether a change rolls, or the text appears at once: at once the first time.
     property bool animated: false
     property bool ready: false

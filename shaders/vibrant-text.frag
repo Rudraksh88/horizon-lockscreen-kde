@@ -1,11 +1,13 @@
 #version 440
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Vibrancy for small type and glyphs on the greeter, as a layer effect: the
-// layer's coverage becomes light added to what lies behind it, as SwiftUI's
-// plusLighter adds it (scene + lift), so the wallpaper's colours tint it. Over
-// a light backdrop it darkens instead: black at `darken` of its coverage, even
-// across the backdrop, where plusDarker's greys would turn near black over its
-// darker spots and light grey over its lighter ones. Which of the two is one
+// Vibrancy for small type and glyphs on the greeter, as a layer effect: over a
+// dark backdrop, the wallpaper's own colours as the date's glass shows them,
+// saturated and lightened by `lift` (plusLighter, R = min(1, S + D)); over a
+// light one, plusDarker, R = max(0, D + S - 1), light taken from it
+// (1 - S = `darken`). Either way the wallpaper's colours tint the item. Each is
+// made as a colour and laid over at the coverage, never added or taken past
+// what the backdrop holds: past that a blend clips, and an antialiased edge
+// clips with it into a hard, oversharpened step. Which of the two is one
 // choice for a whole set of items, from the backdrop's average brightness
 // across `probe`, a rectangle they share, in the item's coordinates or, with
 // `probeInWindow`, the window's. With `keepsColour`, coloured pixels are drawn
@@ -24,6 +26,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 probe;
     float probeInWindow;
     float keepsColour;
+    float sceneSaturation;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D scene;
@@ -57,10 +60,28 @@ void main() {
         }
     }
     average /= 24.0;
-    // Premultiplied over the scene: colour without coverage adds light, and
-    // black at an opacity takes it away.
-    vec4 lighter = vec4(vec3(lift * coverage), 0.0);
-    vec4 darker = vec4(0.0, 0.0, 0.0, clamp(darken * coverage, 0.0, 1.0));
+    // The backdrop behind this fragment: the blurred scene, near enough the
+    // wallpaper under a glyph's thin strokes. `behind` has its saturation
+    // undone (MultiEffect mixes away from Rec. 601 grey by 1 + saturation),
+    // for plusDarker to take from.
+    vec3 blurred = texture(scene, backdropAt(window)).rgb;
+    float grey = dot(blurred, vec3(0.299, 0.587, 0.114));
+    vec3 behind = clamp(mix(vec3(grey), blurred, 1.0 / (1.0 + sceneSaturation)), 0.0, 1.0);
+    // Over a dark backdrop, the wallpaper's own colours as the date's glass
+    // shows them (glass-text.frag): the blurred scene saturated as a blur
+    // material saturates it, then lightened by `lift` as plusLighter adds it.
+    // The shader makes that colour and lays it over at the coverage, so an
+    // antialiased edge blends evenly into the wallpaper and never clips.
+    vec3 body = clamp(mix(vec3(dot(blurred, vec3(0.2126, 0.7152, 0.0722))), blurred, 1.16), 0.0, 1.0);
+    body = min(body + lift, 1.0);
+    vec4 lighter = vec4(body * coverage, coverage);
+    // plusDarker cannot subtract through the scene graph's blending (its
+    // source cannot go below zero), so the shader makes the colour it gives,
+    // D + S - 1 with D the backdrop, and lays that over at the coverage. Over
+    // a backdrop lighter than 0.7 it takes more, in proportion, so the item
+    // keeps its contrast on the palest wallpapers instead of fading.
+    float take = darken * max(1.0, dot(behind, luma) / 0.7);
+    vec4 darker = vec4((behind - min(vec3(take), behind)) * coverage, coverage);
     // Nearly a switch: part way, the added light and the darkening cancel and
     // the items fade, and one choice for all of them leaves no seam to hide.
     vec4 vibrant = mix(lighter, darker, smoothstep(0.64, 0.66, average));
