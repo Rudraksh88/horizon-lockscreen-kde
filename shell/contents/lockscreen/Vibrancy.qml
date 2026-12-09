@@ -17,6 +17,10 @@ ShaderEffect {
     // the menu bar's, which must all choose alike.
     property bool windowProbe: false
     readonly property real probeInWindow: windowProbe ? 1 : 0
+    // Coloured pixels drawn as they are instead of vibrant: white and grey
+    // stay vibrant.
+    property bool keepColour: false
+    readonly property real keepsColour: keepColour ? 1 : 0
     readonly property real shift: scene.shift
     readonly property size itemSize: Qt.size(width, height)
     readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)

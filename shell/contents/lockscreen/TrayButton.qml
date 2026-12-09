@@ -48,6 +48,8 @@ T.AbstractButton {
             darken: 0.7
             windowProbe: button.probeItem !== null
             probe: button.probeItem ? button.probeRect : Qt.rect(0, 0, width, height)
+            // A low battery's red and amber.
+            keepColour: true
         }
         Text {
             anchors.verticalCenter: parent.verticalCenter

@@ -48,6 +48,10 @@ point it elsewhere with `-DHORIZON_SF_SYMBOLS=/path/to/sfsymbols-svg/symbols`.
 Apple's license limits SF Symbols to Apple platforms: keep builds that include
 them for your own use.
 
+The battery icons are from the author's [Zephyr icon theme](https://github.com/Rudraksh88/zephyr-icons),
+bundled in `shell/contents/lockscreen/battery` under the same GPL-2.0-or-later
+as the rest of Horizon.
+
 ## Install and activate
 
 ```sh
@@ -162,8 +166,9 @@ over a light one, one choice for the whole bar:
 
 - Input source: the keyboard layout's short name. Its menu switches layouts,
   and shows the on-screen keyboard where KWin has one.
-- Battery: SF Symbols' battery filled in proportion to the charge, with a bolt
-  while charging. Its menu gives the charge, power source and time remaining.
+- Battery: the Zephyr icon theme's battery, in steps of ten, with a bolt while
+  charging, red when nearly empty and amber when low. Its menu gives the charge,
+  power source and time remaining.
   From Plasma's battery applet model; hidden without an internal battery.
 - Wi-Fi: the signal in three steps, slashed when off. Its menu turns Wi-Fi on
   or off and lists networks in range; saved and open networks connect from

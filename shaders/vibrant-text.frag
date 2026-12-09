@@ -8,7 +8,8 @@
 // darker spots and light grey over its lighter ones. Which of the two is one
 // choice for a whole set of items, from the backdrop's average brightness
 // across `probe`, a rectangle they share, in the item's coordinates or, with
-// `probeInWindow`, the window's.
+// `probeInWindow`, the window's. With `keepsColour`, coloured pixels are drawn
+// as they are, over either: a low battery's red stays red.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -22,6 +23,7 @@ layout(std140, binding = 0) uniform buf {
     float darken;
     vec4 probe;
     float probeInWindow;
+    float keepsColour;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D scene;
@@ -40,7 +42,8 @@ void main() {
     vec2 window = gl_FragCoord.xy / dpr;
     if (flipY > 0.5) window.y = windowSize.y - window.y;
 
-    float coverage = texture(source, qt_TexCoord0).a;
+    vec4 texel = texture(source, qt_TexCoord0);
+    float coverage = texel.a;
     // The probe on screen, the same from every fragment, and the backdrop's
     // average across it: 8 x 3 points of an image blurred far wider than their
     // spacing.
@@ -60,5 +63,11 @@ void main() {
     vec4 darker = vec4(0.0, 0.0, 0.0, clamp(darken * coverage, 0.0, 1.0));
     // Nearly a switch: part way, the added light and the darkening cancel and
     // the items fade, and one choice for all of them leaves no seam to hide.
-    fragColor = mix(lighter, darker, smoothstep(0.64, 0.66, average)) * qt_Opacity;
+    vec4 vibrant = mix(lighter, darker, smoothstep(0.64, 0.66, average));
+    // White and grey have no chroma and stay vibrant; colour is drawn as it is
+    // (the layer is premultiplied, so the texel is already src-over).
+    vec3 straight = texel.rgb / max(texel.a, 1e-4);
+    float chroma = max(max(straight.r, straight.g), straight.b) - min(min(straight.r, straight.g), straight.b);
+    float own = keepsColour * smoothstep(0.1, 0.25, chroma);
+    fragColor = mix(vibrant, texel, own) * qt_Opacity;
 }

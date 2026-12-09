@@ -14,7 +14,6 @@ import sys
 
 SYMBOLS = [
     "keyboard", "wifi", "wifi.slash", "wifi.exclamationmark", "power",
-    "battery.0percent", "battery.100percent", "bolt.fill",
     "checkmark", "chevron.left", "chevron.right", "arrow.right.circle.fill",
     "arrow.left.circle.fill", "lock.fill", "person.fill", "person.2.fill",
 ]
