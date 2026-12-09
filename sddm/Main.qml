@@ -155,22 +155,25 @@ Item {
         saturation: 0.25
     }
 
+    // Only enough shade to keep text legible on bright wallpapers. It fades
+    // with the foreground but stays put while the foreground rises: sliding,
+    // its top and bottom edges would show.
+    Rectangle {
+        anchors.fill: parent
+        opacity: root.foregroundOpacity
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.20) }
+            GradientStop { position: 0.34; color: Qt.rgba(0, 0, 0, 0) }
+            GradientStop { position: 0.62; color: Qt.rgba(0, 0, 0, 0) }
+            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.30) }
+        }
+    }
+
     Item {
         id: foreground
         anchors.fill: parent
         opacity: root.foregroundOpacity
         transform: Translate { y: root.foregroundShift }
-
-        // Only enough shade to keep text legible on bright wallpapers.
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.20) }
-                GradientStop { position: 0.34; color: Qt.rgba(0, 0, 0, 0) }
-                GradientStop { position: 0.62; color: Qt.rgba(0, 0, 0, 0) }
-                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.30) }
-            }
-        }
 
         GlassText {
             id: date
