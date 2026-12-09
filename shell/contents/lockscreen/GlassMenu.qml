@@ -14,6 +14,9 @@ T.Menu {
     required property Backdrop backdrop
     // Width at least this, as a QMenu fits its widest row.
     property real minimumWidth: 180
+    // How much closer to the left edge the rows' check marks and text sit
+    // than the theme sets them.
+    property real indent: 0
     // Whether rows keep a column for check marks: as a QMenu, only when one
     // of them can be checked.
     readonly property bool checkColumn: {
@@ -54,9 +57,16 @@ T.Menu {
         currentIndex: menu.currentIndex
         boundsBehavior: Flickable.StopAtBounds
         // The pointer leaving the rows takes the highlight with it, as a
-        // QMenu's does; the keys still move it.
+        // QMenu's does, and so does a row it cannot choose: a separator, a
+        // heading, an info or disabled row, which take no hover themselves.
+        // The keys still move it.
         HoverHandler {
             onHoveredChanged: if (!hovered) menu.currentIndex = -1
+            onPointChanged: {
+                if (!hovered) return;
+                const row = rows.itemAt(point.position.x + rows.contentX, point.position.y + rows.contentY);
+                if (!row || !row.enabled || row.highlighted === undefined) menu.currentIndex = -1;
+            }
         }
     }
 

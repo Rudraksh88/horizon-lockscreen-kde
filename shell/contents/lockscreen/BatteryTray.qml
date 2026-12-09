@@ -31,13 +31,22 @@ TrayButton {
 
     menu: GlassMenu {
         backdrop: tray.backdrop
-        GlassMenuItem { heading: true; text: qsTr("Battery") }
-        GlassMenuItem { info: true; text: qsTr("%1%").arg(battery.percent) }
+        indent: 5
+        bottomPadding: KvantumStyle.inset + 2
+        // Just wide enough that the charge starts a gap after the longest
+        // line beneath it, as macOS sets it.
+        minimumWidth: headingRow.textInset
+            + Math.max(sourceRow.contentItem.implicitWidth, timeRow.shown ? timeRow.contentItem.implicitWidth : 0)
+            + 24 + headingRow.detailWidth + headingRow.detailInset
+        // As macOS lays its battery menu out: the charge beside the heading.
+        GlassMenuItem { id: headingRow; heading: true; text: qsTr("Battery"); detail: qsTr("%1%").arg(battery.percent) }
         GlassMenuItem {
+            id: sourceRow
             info: true
-            text: battery.pluggedIn ? qsTr("Power Source: Power Adapter") : qsTr("Power Source: Battery")
+            text: battery.pluggedIn ? qsTr("Power Source: AC") : qsTr("Power Source: Battery")
         }
         GlassMenuItem {
+            id: timeRow
             info: true
             readonly property real remaining: battery.smoothedRemainingMsec > 0 ? battery.smoothedRemainingMsec : battery.remainingMsec
             shown: text.length > 0

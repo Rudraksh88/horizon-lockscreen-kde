@@ -9,6 +9,9 @@ TrayButton {
     id: tray
     property var actions: []
     signal triggered(string id)
+    // A narrow glyph: a little more room either side, for its pill.
+    leftPadding: 13
+    rightPadding: 13
     visible: actions.length > 0
     Accessible.name: qsTr("Power")
 

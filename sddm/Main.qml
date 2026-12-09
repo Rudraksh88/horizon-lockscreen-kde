@@ -406,11 +406,13 @@ Item {
     }
 
     // The menu bar's status items, top right.
+    // The status items' one pill, beneath them.
+    TrayPill { bar: statusBar }
     Row {
         id: statusBar
         anchors { top: parent.top; right: parent.right; topMargin: 4; rightMargin: 10 }
         height: 32
-        spacing: 2
+        spacing: 0
         opacity: root.foregroundOpacity
 
         SessionTray {

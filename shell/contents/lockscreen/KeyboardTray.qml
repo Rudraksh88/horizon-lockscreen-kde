@@ -23,6 +23,7 @@ TrayButton {
     menu: GlassMenu {
         id: menu
         backdrop: tray.backdrop
+        indent: 2
         Instantiator {
             model: tray.layouts
             delegate: GlassMenuItem {

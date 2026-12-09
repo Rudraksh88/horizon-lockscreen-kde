@@ -20,6 +20,9 @@ TrayButton {
     }
     property int networkCount: 0
     readonly property bool available: devices.wirelessDeviceAvailable
+    // A narrow glyph: a little more room either side, for its pill.
+    leftPadding: 13
+    rightPadding: 13
     visible: available
     Accessible.name: connected ? qsTr("Wi-Fi: %1").arg(wirelessStatus.wifiSSID) : qsTr("Wi-Fi")
 

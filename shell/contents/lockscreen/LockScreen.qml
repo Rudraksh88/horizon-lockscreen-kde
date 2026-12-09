@@ -106,11 +106,13 @@ Item {
     // them: input source, battery, Wi-Fi and power. They fade with the
     // greeter's foreground. Battery and Wi-Fi come from Plasma's applet
     // modules through loaders, so a missing module costs only its item.
+    // The status items' one pill, beneath them.
+    TrayPill { bar: statusBar }
     Row {
         id: statusBar
         anchors { top: parent.top; right: parent.right; topMargin: 4; rightMargin: 10 }
         height: 32
-        spacing: 2
+        spacing: 0
         opacity: greeter.foregroundOpacity
         visible: opacity > 0
         LayoutMirroring.enabled: false

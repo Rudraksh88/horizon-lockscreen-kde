@@ -4,9 +4,9 @@ import QtQuick
 import QtQuick.Templates as T
 
 // A status item in the greeter's menu bar: an optional label and its glyphs,
-// vibrant as macOS's menu bar draws them (Vibrancy: plus-lighter, white light
-// added to the wallpaper, or darkened over a light one), lit by a vibrant pill
-// while hovered or while its menu is open. Clicking opens `menu` below it.
+// vibrant as macOS's menu bar draws them (Vibrancy: the wallpaper's colours
+// lightened, or darkened over a light one), lit more on the bar's pill
+// (TrayPill) while its menu is open. Clicking opens `menu` below it.
 T.AbstractButton {
     id: button
     // The greeter's blurred backdrop: the vibrancy judges it, the menu shows it.
@@ -31,7 +31,10 @@ T.AbstractButton {
     property string label: ""
     property string fontFamily: Qt.fontFamilies().includes("SF Pro Text") ? "SF Pro Text" : "Inter"
     default property alias glyphs: glyphRow.data
-    readonly property bool menuOpen: menu !== null && menu.visible
+    // Open from the moment the menu starts to show until it starts to hide:
+    // its exit fade already counts as closed, so the pill and the glyphs let
+    // go with it.
+    property bool menuOpen: false
     signal menuClosed()
 
     // Every glyph, the label and the layer they share rest on whole device
@@ -62,10 +65,15 @@ T.AbstractButton {
         return Qt.point(snap(at.x) - at.x, snap(at.y) - at.y);
     }
 
+    // On the pill, open or pressed, the glyphs are lit more. Hovering changes
+    // nothing: the pill marks the open menu alone.
+    property real open: menuOpen || down ? 1 : 0
+    Behavior on open { NumberAnimation { duration: 150; easing.type: Easing.OutQuad } }
+
     implicitWidth: snapUp(leftPadding + rightPadding + implicitContentWidth)
     implicitHeight: snapUp(26)
-    leftPadding: 9
-    rightPadding: 9
+    leftPadding: 11
+    rightPadding: 11
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
     Accessible.role: Accessible.ButtonMenu
@@ -77,8 +85,8 @@ T.AbstractButton {
         layer.smooth: true
         layer.effect: Vibrancy {
             scene: button.backdrop
-            lift: 0.7
-            darken: 0.49
+            lift: 0.7 + 0.2 * button.open
+            darken: 0.49 + 0.11 * button.open
             windowProbe: button.probeItem !== null
             probe: button.probeItem ? button.probeRect : Qt.rect(0, 0, width, height)
             keepColour: button.keepColour
@@ -106,16 +114,8 @@ T.AbstractButton {
             spacing: button.snap(5)
         }
     }
-    background: Item {
-        implicitHeight: 26
-        VibrantPill {
-            pillWidth: parent.width
-            pillHeight: parent.height
-            lift: button.down || button.menuOpen ? 0.2 : 0.14
-            opacity: button.hovered || button.menuOpen || button.visualFocus || button.down ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutQuad } }
-        }
-    }
+    // The pill is the bar's, one for all its items (TrayPill).
+    background: Item { implicitHeight: 26 }
 
     onClicked: {
         if (!menu) return;
@@ -134,6 +134,8 @@ T.AbstractButton {
     Component.onCompleted: adopt()
     Connections {
         target: button.menu
+        function onAboutToShow(): void { button.menuOpen = true; }
+        function onAboutToHide(): void { button.menuOpen = false; }
         function onClosed(): void { button.menuClosed(); }
     }
 }
