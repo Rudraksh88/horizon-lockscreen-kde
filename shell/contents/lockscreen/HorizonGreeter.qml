@@ -237,6 +237,7 @@ Item {
                 source: root.userImage
                 name: root.userName
                 fontFamily: root.displayFont
+                settle: Qt.vector2d(0, -root.foregroundShift)
             }
             Text {
                 id: nameLabel
@@ -249,8 +250,10 @@ Item {
                 layer.enabled: root.glass
                 layer.smooth: true
                 layer.effect: Vibrancy {
+                    // Light or dark as where it comes to rest.
+                    settle: Qt.vector2d(0, -root.foregroundShift)
                     scene: backdrop
-                    lift: 0.9
+                    lift: 0.7
                     darken: 0.46
                     probe: Qt.rect(login.vibrantArea.x - nameLabel.x, login.vibrantArea.y - nameLabel.y,
                                    login.vibrantArea.width, login.vibrantArea.height)
@@ -272,8 +275,10 @@ Item {
                     layer.enabled: root.glass
                     layer.smooth: true
                     layer.effect: Vibrancy {
+                        // Light or dark as where it comes to rest.
+                        settle: Qt.vector2d(0, -root.foregroundShift)
                         scene: backdrop
-                        lift: 1
+                        lift: 0.7
                         darken: 0.49
                         probe: Qt.rect(login.vibrantArea.x - field.x, login.vibrantArea.y - field.y,
                                        login.vibrantArea.width, login.vibrantArea.height)
@@ -328,7 +333,9 @@ Item {
                         visible: !password.length && !password.preeditText
                         text: password.placeholder
                         elide: Text.ElideRight
-                        color: Qt.rgba(1, 1, 1, 0.45)
+                        // Enough to read on the field's lighter glass, still
+                        // a step under the typed text.
+                        color: Qt.rgba(1, 1, 1, 0.6)
                         font { family: root.fieldFont; pixelSize: 14; weight: 550; variableAxes: ({ "wght": 550 }); features: ({ "cv03": 1, "cv04": 1, "ss04": 1 }); letterSpacing: -0.1 }
                         renderType: Text.NativeRendering
                         textFormat: Text.PlainText
@@ -408,8 +415,10 @@ Item {
                     layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
                     layer.smooth: true
                     layer.effect: Vibrancy {
+                        // Light or dark as where it comes to rest.
+                        settle: Qt.vector2d(0, -root.foregroundShift)
                         scene: backdrop
-                        lift: 0.9
+                        lift: 0.7
                         darken: 0.42
                     }
                 }

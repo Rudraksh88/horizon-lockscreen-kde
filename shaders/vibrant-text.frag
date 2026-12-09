@@ -27,6 +27,9 @@ layout(std140, binding = 0) uniform buf {
     float probeInWindow;
     float keepsColour;
     float sceneSaturation;
+    // Where the probe will rest, from where it is: the choice of light or dark
+    // is made for the settled scene, not each frame of the lock's slide.
+    vec2 settle;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D scene;
@@ -39,6 +42,11 @@ vec2 backdropAt(vec2 window) {
     return vec2(0.5 + (at.x - 0.5) * zoom, 0.5 + (at.y - 0.5) * zoom - shift);
 }
 
+// The backdrop once the wallpaper's drift has settled to rest.
+vec2 backdropAtRest(vec2 window) {
+    return window / windowSize;
+}
+
 void main() {
     // Device pixels per logical pixel, from how fast the texture coordinate changes.
     float dpr = 1.0 / max(abs(dFdx(qt_TexCoord0.x)) * itemSize.x, 1e-4);
@@ -49,14 +57,16 @@ void main() {
     float coverage = texel.a;
     // The probe on screen, the same from every fragment, and the backdrop's
     // average across it: 8 x 3 points of an image blurred far wider than their
-    // spacing.
+    // spacing. Taken where the probe and the wallpaper come to rest, so the
+    // choice holds still while the lock slides and the wallpaper drifts in: a
+    // wallpaper near the threshold would otherwise flicker between the two.
     const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-    vec2 origin = probeInWindow > 0.5 ? probe.xy : window - qt_TexCoord0 * itemSize + probe.xy;
+    vec2 origin = (probeInWindow > 0.5 ? probe.xy : window - qt_TexCoord0 * itemSize + probe.xy) + settle;
     float average = 0.0;
     for (int j = 0; j < 3; ++j) {
         for (int i = 0; i < 8; ++i) {
             vec2 at = origin + probe.zw * vec2((float(i) + 0.5) / 8.0, (float(j) + 0.5) / 3.0);
-            average += dot(texture(scene, backdropAt(at)).rgb, luma);
+            average += dot(texture(scene, backdropAtRest(at)).rgb, luma);
         }
     }
     average /= 24.0;
@@ -82,9 +92,11 @@ void main() {
     // keeps its contrast on the palest wallpapers instead of fading.
     float take = darken * max(1.0, dot(behind, luma) / 0.7);
     vec4 darker = vec4((behind - min(vec3(take), behind)) * coverage, coverage);
-    // Nearly a switch: part way, the added light and the darkening cancel and
-    // the items fade, and one choice for all of them leaves no seam to hide.
-    vec4 vibrant = mix(lighter, darker, smoothstep(0.64, 0.66, average));
+    // A switch, never a blend: both are colours made from the backdrop, and
+    // part of each lands near the backdrop's own tone, fading the items on
+    // just the wallpapers that sit at the threshold. One choice for all the
+    // items sharing a probe leaves no seam to hide.
+    vec4 vibrant = average < 0.65 ? lighter : darker;
     // White and grey have no chroma and stay vibrant; colour is drawn as it is
     // (the layer is premultiplied, so the texel is already src-over).
     vec3 straight = texel.rgb / max(texel.a, 1e-4);

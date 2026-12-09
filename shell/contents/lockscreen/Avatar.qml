@@ -11,6 +11,8 @@ GlassDisc {
     property string source: ""
     property string name: ""
     property string fontFamily: Qt.fontFamilies().includes("SF Pro Display") ? "SF Pro Display" : "Inter Display"
+    // How far it is from where it will rest, while it slides in (Vibrancy.settle).
+    property vector2d settle: Qt.vector2d(0, 0)
     width: 64
     height: 64
 
@@ -50,7 +52,8 @@ GlassDisc {
         layer.smooth: true
         layer.effect: Vibrancy {
             scene: avatar.backdrop
-            lift: 0.85
+            settle: avatar.settle
+            lift: 0.7
             darken: 0.42
         }
     }

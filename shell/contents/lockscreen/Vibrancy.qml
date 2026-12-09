@@ -22,6 +22,9 @@ ShaderEffect {
     property bool keepColour: false
     readonly property real keepsColour: keepColour ? 1 : 0
     readonly property real shift: scene.shift
+    // How far the item is from where it will rest, while it slides in: the
+    // choice of light or dark is made there, so it holds still.
+    property vector2d settle: Qt.vector2d(0, 0)
     // How much the backdrop saturates the wallpaper, which the shader undoes.
     readonly property real sceneSaturation: scene.saturation
     readonly property size itemSize: Qt.size(width, height)

@@ -98,15 +98,16 @@ void main() {
     if (flipY > 0.5) window.y = windowSize.y - window.y;
 
     // Whether the glyphs above it are dark: the same average across the bar,
-    // and the same near-switch, as vibrant-text.frag makes.
+    // over the wallpaper at rest, and the same switch, as vibrant-text.frag
+    // makes.
     float average = 0.0;
     for (int j = 0; j < 3; ++j) {
         for (int i = 0; i < 8; ++i) {
             vec2 at = probe.xy + probe.zw * vec2((float(i) + 0.5) / 8.0, (float(j) + 0.5) / 3.0);
-            average += dot(texture(scene, backdropAt(at)).rgb, luma);
+            average += dot(texture(scene, at / windowSize).rgb, luma);
         }
     }
-    float darkGlyphs = smoothstep(0.64, 0.66, average / 24.0);
+    float darkGlyphs = average / 24.0 < 0.65 ? 0.0 : 1.0;
 
     vec3 behind = toLinear(texture(scene, backdropAt(window)).rgb);
     float L = lightness(dot(behind, luma));
