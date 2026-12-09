@@ -18,6 +18,10 @@ T.AbstractButton {
         if (!probeItem) return Qt.rect(0, 0, 0, 0);
         void Window.width;
         void Window.height;
+        // Its place too: anchored to the window's right, the bar settles
+        // there only after it is first laid out.
+        void probeItem.x;
+        void probeItem.y;
         void probeItem.width;
         void probeItem.height;
         const at = probeItem.mapToItem(null, 0, 0);

@@ -407,7 +407,7 @@ Item {
 
     // The menu bar's status items, top right.
     // The status items' one pill, beneath them.
-    TrayPill { bar: statusBar }
+    TrayPill { bar: statusBar; backdrop: backdrop }
     Row {
         id: statusBar
         anchors { top: parent.top; right: parent.right; topMargin: 4; rightMargin: 10 }

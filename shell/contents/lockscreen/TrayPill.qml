@@ -5,11 +5,14 @@ import QtQuick
 // menu is open (or which is pressed, or has the keyboard's focus). From one
 // item to the next it glides across like a drop of liquid, swelling and
 // narrowing on the way and settling back to its resting size, rather than
-// fading out and in again. Placed beside `bar`, declared before it so it lies
-// beneath the items.
+// fading out and in again. It is frosted glass: the greeter's blurred
+// backdrop, a step lighter or darker (glass-pill.frag). Placed beside `bar`,
+// declared before it so it lies beneath the items.
 Item {
     id: pill
     required property Item bar
+    // The greeter's blurred backdrop, which the glass shows.
+    required property Backdrop backdrop
     // The item it marks: an open menu's, else a pressed one, else the focused
     // one. Items may sit in Loaders.
     readonly property Item target: {
@@ -67,17 +70,43 @@ Item {
         NumberAnimation { target: pill; property: "blob"; to: 0; duration: 560; easing.type: Easing.OutCubic }
     }
 
-    VibrantPill {
+    ShaderEffect {
         id: body
         // A drop: a little narrower, and the whole swelling, about its centre.
+        property real pillWidth: pill.width * (1 - 0.17 * pill.blob)
+        property real pillHeight: pill.height
+        readonly property size pillSize: Qt.size(pillWidth, pillHeight)
+        // Room for the antialiased edge.
+        readonly property real padding: 1
+        readonly property Backdrop scene: pill.backdrop
+        readonly property real shift: pill.backdrop.shift
+        readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)
+        readonly property real devicePixelRatio: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
+        // The bar in window coordinates, where the glyphs judge the backdrop.
+        readonly property rect probe: {
+            void Window.width;
+            void Window.height;
+            void pill.bar.x;
+            void pill.bar.y;
+            void pill.bar.width;
+            void pill.bar.height;
+            const at = pill.bar.mapToItem(null, 0, 0);
+            return Qt.rect(at.x, at.y, pill.bar.width, pill.bar.height);
+        }
+        // Weaker for the keyboard's focus than under an open menu.
+        readonly property real strength: pill.held && (pill.held.menuOpen || pill.held.down) ? 1 : 0.7
+        // OpenGL's window coordinates start at the bottom.
+        readonly property real flipY: GraphicsInfo.api === GraphicsInfo.OpenGL ? 1 : 0
         x: (pill.width - pillWidth) / 2 - padding
-        pillWidth: pill.width * (1 - 0.17 * pill.blob)
-        pillHeight: pill.height
+        y: -padding
+        width: pillWidth + 2 * padding
+        height: pillHeight + 2 * padding
+        visible: opacity > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+        fragmentShader: Qt.resolvedUrl("glass-pill.frag.qsb")
         // A squircle, as macOS's open status item: on a narrow item a
         // capsule would turn oval.
-        radius: pillHeight * 0.42 - 2
-        cornerExponent: KvantumStyle.cornerExponent
-        lift: pill.held && (pill.held.menuOpen || pill.held.down) ? 0.122 : 0.101
+        property real radius: pillHeight * 0.42 - 2
+        property real cornerExponent: KvantumStyle.cornerExponent
         transformOrigin: Item.Center
         scale: 1 + 0.2 * pill.blob
         opacity: pill.lit ? pill.bar.opacity : 0

@@ -17,7 +17,7 @@ Item {
         autoPaddingEnabled: false
         blurEnabled: true; blurMax: 64; blur: 0.5; saturation: 0.25
     }
-    Theme.TrayPill { id: pill; bar: bar }
+    Theme.TrayPill { id: pill; bar: bar; backdrop: backdrop }
     Row {
         id: bar
         x: 40; y: 4
