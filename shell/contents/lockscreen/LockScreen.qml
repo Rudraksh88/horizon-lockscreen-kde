@@ -390,14 +390,16 @@ Item {
         }
     }
     // The dialog's glass shows the wallpaper blurred half as much as the
-    // greeter's own, made only while the dialog is up.
+    // greeter's own. Its layer stays on: one switched on later, on an item
+    // never shown, is never drawn, and the card showed black. It is redrawn
+    // only when the wallpaper changes.
     Backdrop {
         id: dialogBackdrop
         shift: greeter.wallpaperDrift
         width: root.width
         height: root.height
         visible: false
-        layer.enabled: wifiDialog.open
+        layer.enabled: true
         source: greeter.clearBackdrop
         autoPaddingEnabled: false
         blurEnabled: true
