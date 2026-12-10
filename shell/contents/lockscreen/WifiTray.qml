@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import org.kde.plasma.networkmanagement as PlasmaNM
+import org.kde.plasma.workspace.dbus as DBus
 
 // Wi-Fi, from Plasma's network applet models: the signal in the bar, and a
 // menu that turns Wi-Fi on or off and lists the networks in range. Saved and
@@ -60,8 +61,10 @@ TrayButton {
     signal passwordRequested(var network)
     // The join that the dialog started ended, joined or not, and why not.
     signal joinFinished(bool joined, string message)
-    // The network being joined with a password, with the connection that
-    // joining made once it is known: { ssid, device, specific, path, activating }.
+    // The network being joined with a password: { ssid, device, specific,
+    // known, started, path, activating }. `known` holds the connections
+    // NetworkManager had before the join, by object path; `path` is the one
+    // the join made, once a row shows it.
     property var joining: null
 
     function connect(row: var): void {
@@ -71,22 +74,53 @@ TrayButton {
         else if (kind) passwordRequested({ ssid: row.Ssid || row.Name, security: kind, device: row.DevicePath, specific: row.SpecificPath });
         else handler.addAndActivateConnection(row.DevicePath, row.SpecificPath);
     }
+    // NetworkManager's saved connections by object path, or null if it does
+    // not answer.
+    function listConnections(done: var): void {
+        DBus.SystemBus.asyncCall({
+            service: "org.freedesktop.NetworkManager",
+            path: "/org/freedesktop/NetworkManager/Settings",
+            iface: "org.freedesktop.NetworkManager.Settings",
+            member: "ListConnections",
+            arguments: []
+        }, reply => {
+            const paths = [];
+            const list = reply.value;
+            for (let i = 0; list && i < list.length; ++i) paths.push(String(list[i]));
+            done(list ? paths : null);
+        }, () => done(null));
+    }
     function join(network: var, password: string): void {
         abandonJoin();
-        joining = { ssid: network.ssid, device: network.device, specific: network.specific, path: "", activating: false };
+        const attempt = { ssid: network.ssid, device: network.device, specific: network.specific,
+                          known: null, started: false, path: "", activating: false };
+        joining = attempt;
         joinTimeout.restart();
-        handler.addAndActivateConnection(network.device, network.specific, password);
+        // What exists first, so that only the connection this join makes can
+        // ever be taken for it, or removed.
+        listConnections(paths => {
+            if (joining !== attempt) return;
+            attempt.known = paths;
+            attempt.started = true;
+            handler.addAndActivateConnection(network.device, network.specific, password);
+        });
+    }
+    // Whether a connection was made since the join began. Without the list
+    // from before, none is: nothing is then ever removed.
+    function madeByJoin(attempt: var, path: string): bool {
+        return path.length > 0 && attempt.known !== null && !attempt.known.includes(path);
     }
     // Stops a join that has not finished, and forgets the connection it made,
     // so a wrong password leaves no saved network behind. Removing it also
     // ends NetworkManager's request for new secrets, and so the password
-    // dialog Plasma raised for it behind the lock screen.
+    // dialog Plasma raised for it behind the lock screen. Only ever the
+    // connection the join made: never one that existed before it.
     function abandonJoin(): void {
         joinTimeout.stop();
         needAuthTimeout.stop();
         const attempt = joining;
         joining = null;
-        if (attempt && attempt.path) {
+        if (attempt && madeByJoin(attempt, attempt.path)) {
             handler.deactivateConnection(attempt.path, attempt.device);
             handler.removeConnection(attempt.path);
         }
@@ -95,10 +129,16 @@ TrayButton {
         abandonJoin();
         joinFinished(false, message);
     }
-    // The joined network's row, as it changes.
+    // The joined network's row, as it changes. A row can show another
+    // network's data for a moment while the list re-sorts, so only a row
+    // showing the connection this join made counts; without the list from
+    // before, only the state is read and nothing is kept for removal.
     function joinProgress(state: int, deviceState: int, path: string): void {
-        if (!joining) return;
-        if (path) joining.path = path;
+        if (!joining || !joining.started) return;
+        if (joining.known !== null) {
+            if (!madeByJoin(joining, path)) return;
+            joining.path = path;
+        }
         if (state === activated) {
             joinTimeout.stop();
             needAuthTimeout.stop();
