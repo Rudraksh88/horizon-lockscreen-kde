@@ -48,25 +48,29 @@ Item {
                              0, 0, 0, 1)
     }
     WallpaperDrift { id: wallpaperDrift }
-    Component.onCompleted: if (lockWallpaper) lockWallpaper.transform = [wallpaperDrift, wallpaperSleep]
+    Component.onCompleted: if (lockWallpaper) lockWallpaper.transform = [wallpaperDrift]
 
     // The screen turning off under the lock screen, and waking: KWin's Horizon
     // effect says when and for how long (HorizonEffect::screenSleep). It is a
-    // staggered fade to black. Going off, the wallpaper fades and shrinks
-    // first; once its fade is half done, the clock and the rest follow, and
-    // they shrink less. Waking, they lead and the wallpaper follows. Each
-    // layer is dark before it has finished shrinking. Every part runs from
-    // where it is, so a wake that interrupts the fade turns it back smoothly.
-    // Each value runs from 0 (as normal) to 1 (dark, or fully shrunk).
+    // staggered fade to black, moving as the lock transition moves. Going off,
+    // the wallpaper goes first: black rises over it behind the lock's horizon
+    // wipe while it shrinks (sleep-veil.frag); once the wipe is 22% done, the
+    // clock and the rest fade and shrink. Waking, they lead, and the wallpaper
+    // rises back under the wipe, growing back into place. Every part runs
+    // from where it is, so a wake that interrupts the fade turns it back
+    // smoothly. Each value runs from 0 (as normal) to 1 (dark, or shrunk).
     readonly property int wakeDuration: 900
+    // Whether the wipe reveals the wallpaper, rising, instead of covering it.
+    // Chosen only from rest, dark or awake: from partway, the wipe turns back.
+    property bool waking: false
+    // How far the wipe has gone; the wallpaper shrinks with it.
     property real wallpaperDark: 0
-    property real wallpaperShrink: 0
     property real uiDark: 0
-    property real uiShrink: 0
+    property real uiMove: 0
     readonly property real wallpaperFade: 1 - wallpaperDark
-    readonly property real wallpaperScale: 1 - 0.12 * wallpaperShrink
+    readonly property real wallpaperScale: 1 - 0.12 * wallpaperDark
     readonly property real uiFade: 1 - uiDark
-    readonly property real uiScale: 1 - 0.05 * uiShrink
+    readonly property real uiScale: 1 - 0.05 * uiMove
     component Phase: SequentialAnimation {
         id: phase
         property string property
@@ -78,32 +82,35 @@ Item {
     }
     ParallelAnimation {
         id: sleepAnimation
-        // The leading layer fades over the first half and shrinks over the
-        // first 60%; the other starts at a quarter, when that fade is half
-        // done, fades until 85% and shrinks until the end.
-        Phase { id: leadFade; span: 0 }
-        Phase { id: leadShrink; span: 0 }
-        Phase { id: followFade; span: 0 }
-        Phase { id: followShrink; span: 0 }
+        Phase { id: wallpaperWipe; property: "wallpaperDark"; span: 0 }
+        Phase { id: uiFadePhase; property: "uiDark"; span: 0 }
+        Phase { id: uiMovePhase; property: "uiMove"; span: 0 }
     }
     function animateSleep(level: real, duration: int): void {
         sleepAnimation.stop();
         const dark = level > 0.5;
-        const lead = dark ? "wallpaper" : "ui";
-        const follow = dark ? "ui" : "wallpaper";
+        if (root.wallpaperDark <= 0 || root.wallpaperDark >= 1) root.waking = !dark;
         // Going dark it must finish in the time KWin gives before the screen
         // turns off; waking it takes at least wakeDuration.
         const d = dark ? Math.max(0, duration) : Math.max(root.wakeDuration, duration);
-        const set = (phase, layer, part, from, until) => {
-            phase.property = layer + part;
+        const set = (phase, from, until) => {
             phase.to = level;
             phase.delay = from * d;
             phase.span = (until - from) * d;
         };
-        set(leadFade, lead, "Dark", 0, 0.5);
-        set(leadShrink, lead, "Shrink", 0, 0.6);
-        set(followFade, follow, "Dark", 0.25, 0.85);
-        set(followShrink, follow, "Shrink", 0.25, 1);
+        if (dark) {
+            // The wipe over the first 80%; the rest from 17.5%, fading until
+            // 85% and shrinking until the end.
+            set(wallpaperWipe, 0, 0.8);
+            set(uiFadePhase, 0.175, 0.85);
+            set(uiMovePhase, 0.175, 1);
+        } else {
+            // The rest fade in over the first half and grow over the first
+            // 60%; the wipe from 17.5% until the end.
+            set(uiFadePhase, 0, 0.5);
+            set(uiMovePhase, 0, 0.6);
+            set(wallpaperWipe, 0.175, 1);
+        }
         sleepAnimation.start();
     }
     DBus.SignalWatcher {
@@ -116,24 +123,38 @@ Item {
             root.animateSleep(level, duration);
         }
     }
-    // The wallpaper fades under black laid over it, not by its own opacity:
-    // KDE's image wallpaper draws its image over a rectangle of its
-    // background colour (white by default), and Qt fades each of its parts
-    // alone, so the white would show through as it faded.
-    Rectangle {
+    // While the screen turns off or wakes, the wallpaper is drawn here, over
+    // KDE's own (sleep-veil.frag): shrunk, its edges fading into a soft blur
+    // of itself so they never show, and swept to black by the lock
+    // transition's wipe, a soft curved horizon rising up the screen. KDE's
+    // item is not faded by its own opacity: its image wallpaper draws its
+    // image over a rectangle of its background colour (white by default), and
+    // Qt fades each of its parts alone, so the white would show through.
+    ShaderEffectSource {
+        id: sleepWallpaper
+        width: root.width
+        height: root.height
+        visible: false
+        hideSource: false
+        // The blur reads a small mipmap level.
+        mipmap: true
+        textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+        // Only while needed; without its own transform, the drift.
+        sourceItem: root.wallpaperDark > 0 ? (wallpaperCover.visible ? wallpaperCover : root.lockWallpaper) : null
+    }
+    ShaderEffect {
         anchors.fill: parent
         z: -999
-        color: "black"
-        opacity: 1 - root.wallpaperFade
-        visible: opacity > 0
-    }
-    // About the screen's centre, after the drift.
-    Scale {
-        id: wallpaperSleep
-        origin.x: root.width / 2
-        origin.y: root.height / 2
-        xScale: root.wallpaperScale
-        yScale: root.wallpaperScale
+        visible: root.wallpaperDark > 0
+        readonly property vector2d itemSize: Qt.vector2d(width, height)
+        readonly property real dark: root.wallpaperDark
+        readonly property real waking: root.waking ? 1 : 0
+        readonly property real wallpaperScale: root.wallpaperScale
+        readonly property real wallpaperShift: greeter.wallpaperDrift
+        readonly property real textured: sleepWallpaper.sourceItem ? 1 : 0
+        readonly property var source: sleepWallpaper
+        readonly property vector2d sourceSize: Qt.vector2d(sleepWallpaper.textureSize.width, sleepWallpaper.textureSize.height)
+        fragmentShader: Qt.resolvedUrl("sleep-veil.frag.qsb")
     }
 
     // KDE's wallpaper item loads its image asynchronously, then fades it in
@@ -155,9 +176,7 @@ Item {
         fillMode: root.lockWallpaperConfig && root.lockWallpaperConfig.FillMode === 0 ? Image.Stretch : Image.PreserveAspectCrop
         sourceSize: Qt.size(Screen.width * Screen.devicePixelRatio, Screen.height * Screen.devicePixelRatio)
         visible: status === Image.Ready
-        transform: [coverDrift, coverSleep]
-        WallpaperDrift { id: coverDrift }
-        Scale { id: coverSleep; origin.x: root.width / 2; origin.y: root.height / 2; xScale: root.wallpaperScale; yScale: root.wallpaperScale }
+        transform: WallpaperDrift {}
         // Released once KDE's item has faded in its own copy.
         Timer {
             running: root.lockWallpaperLoaded
