@@ -426,7 +426,7 @@ Item {
         sourceItem: dialogScene
         textureSize: Qt.size(Math.ceil(root.width / 2), Math.ceil(root.height / 2))
     }
-    // That, frosted a step past the greeter's glass (0.6 against its 0.5): the
+    // That, frosted a step past the greeter's glass (0.7 against its 0.5): the
     // clock behind the card reads as soft shapes, not digits. Its layer stays
     // on: one switched on later, on an item never shown, is never drawn, and
     // the card showed black. With the dialog down it holds the wallpaper
@@ -442,7 +442,7 @@ Item {
         autoPaddingEnabled: false
         blurEnabled: true
         blurMax: 64
-        blur: 0.6
+        blur: 0.7
         saturation: 0.25
     }
     GlassDialog {
