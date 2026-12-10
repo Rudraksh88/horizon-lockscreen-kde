@@ -386,30 +386,97 @@ Item {
                     }
                 }
             }
-            Text {
-                id: messageLabel
+            // One line under the field: what the last attempt said, for a
+            // while, else Caps Lock while it is on (lineText). A new line
+            // replaces the old as the animate-text skill's mask-reveal-up
+            // does: the old rises out of the line's box and blurs away, and
+            // the new rises in from below it as that goes, sharpening. Its
+            // height is a line's whatever it says, so the field never moves.
+            Item {
+                id: messageLine
                 width: parent.width
-                text: [root.capsLocked ? qsTr("Caps Lock is on") : "", root.message].filter(value => value.length > 0).join("\n")
-                color: "white"
-                opacity: 0.86
-                // Vibrant, light or dark with the name and the field: they
-                // share its probe.
-                layer.enabled: root.glass && text.length > 0
-                layer.smooth: true
-                layer.effect: Vibrancy {
-                    settle: Qt.vector2d(0, -root.foregroundShift)
-                    scene: backdrop
-                    lift: 0.7
-                    darken: 0.46
-                    probe: Qt.rect(login.vibrantArea.x - messageLabel.x, login.vibrantArea.y - messageLabel.y,
-                                   login.vibrantArea.width, login.vibrantArea.height)
-                }
-                font { family: root.textFont; pixelSize: 12 }
-                wrapMode: Text.WordWrap
-                horizontalAlignment: Text.AlignHCenter
-                textFormat: Text.PlainText
+                height: Math.ceil(messageMetrics.height)
+                // Not clipped: each line is masked to the box with its edges
+                // feathered (band), so it fades through them, not cut.
+                clip: !root.glass
+                // The line in front, of the two taking turns.
+                property int front: 0
+                FontMetrics { id: messageMetrics; font.family: root.textFont; font.pixelSize: 12 }
                 Accessible.role: Accessible.StaticText
-                Accessible.name: text
+                Accessible.name: root.lineText
+                Repeater {
+                    id: messageTexts
+                    model: 2
+                    Item {
+                        id: line
+                        required property int index
+                        property string text: ""
+                        // Below its place in the box, and its blur, while it
+                        // comes and goes.
+                        property real offsetY: 0
+                        property real blurPx: 0
+                        width: messageLine.width
+                        height: messageLine.height
+                        opacity: 0
+                        visible: opacity > 0 && text.length > 0
+                        transform: Translate { y: line.offsetY }
+                        Text {
+                            id: lineLabel
+                            anchors.fill: parent
+                            visible: !root.glass
+                            layer.enabled: root.glass
+                            text: line.text
+                            color: "white"
+                            opacity: root.glass ? 1 : 0.86
+                            font { family: root.textFont; pixelSize: 12 }
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            textFormat: Text.PlainText
+                        }
+                        // The line masked to the box, held still as the line
+                        // moves, its top and bottom edges feathered over 4 px
+                        // past it (line-mask.frag): the line fades out through
+                        // the top as it rises and in through the bottom, never
+                        // cut; at rest it is untouched.
+                        ShaderEffect {
+                            id: maskedLabel
+                            anchors.fill: parent
+                            visible: false
+                            readonly property Item source: lineLabel
+                            readonly property vector2d itemSize: Qt.vector2d(width, height)
+                            readonly property real offsetY: line.offsetY
+                            readonly property real feather: 4
+                            fragmentShader: Qt.resolvedUrl("line-mask.frag.qsb")
+                        }
+                        // Then blurred, then made vibrant: vibrancy finds the
+                        // backdrop by where it draws on screen, so it goes
+                        // last, not inside these effects' layers.
+                        MultiEffect {
+                            anchors.fill: parent
+                            visible: root.glass
+                            source: maskedLabel
+                            autoPaddingEnabled: false
+                            blurEnabled: line.blurPx > 0.05
+                            blurMax: 8
+                            blur: line.blurPx / 8
+                            opacity: 0.86
+                            // Vibrant, light or dark with the name and the
+                            // field: they share its probe, judged where the
+                            // line rests.
+                            layer.enabled: root.glass
+                            layer.smooth: true
+                            layer.effect: Vibrancy {
+                                settle: Qt.vector2d(0, -root.foregroundShift - line.offsetY)
+                                scene: backdrop
+                                lift: 0.7
+                                darken: 0.46
+                                probe: Qt.rect(login.vibrantArea.x - messageLine.x, login.vibrantArea.y - messageLine.y,
+                                               login.vibrantArea.width, login.vibrantArea.height)
+                            }
+                        }
+                    }
+                }
             }
         }
         // Back to the list of users, beside the field.
@@ -548,6 +615,59 @@ Item {
         NumberAnimation { target: root; property: "foregroundShift"; from: 16; to: 0; duration: 700; easing.type: Easing.OutCubic }
     }
     Timer { id: entranceDelay; onTriggered: enterAnimation.start() }
+    // The line under the field: what the last attempt said, for five
+    // seconds, then Caps Lock again if it is on.
+    property string transientMessage: ""
+    readonly property string lineText: transientMessage || (capsLocked ? qsTr("Caps Lock is on") : "")
+    onMessageChanged: {
+        transientMessage = message;
+        if (message.length > 0) messageTimeout.restart();
+        else messageTimeout.stop();
+    }
+    Timer {
+        id: messageTimeout
+        interval: 5000
+        onTriggered: root.message = ""
+    }
+    onLineTextChanged: showLine(lineText)
+    // mask-reveal-up (animate-text skill), at its site's pace: duration and
+    // stagger x 0.72, travel x 0.58. Out: 374 ms to opacity 0, 13 px up,
+    // 6 px blur, easing in. In: 547 ms from opacity 0, 17 px down (a line,
+    // so it starts under the box's edge), 6 px blur, easing out, starting
+    // 150 ms before the old has gone (its crossfade overlap).
+    property Item lineOut: null
+    property Item lineIn: null
+    property int lineInDelay: 0
+    function showLine(text: string): void {
+        lineSwap.stop();
+        const out = messageTexts.itemAt(messageLine.front);
+        const into = messageTexts.itemAt(1 - messageLine.front);
+        if (!out || !into) return;
+        into.text = text;
+        into.opacity = 0;
+        into.offsetY = 17;
+        into.blurPx = 6;
+        lineOut = out;
+        lineIn = into;
+        // Nothing to wait for when nothing is leaving.
+        lineInDelay = out.text.length > 0 && out.opacity > 0 ? 374 - 150 : 0;
+        messageLine.front = 1 - messageLine.front;
+        lineSwap.start();
+    }
+    ParallelAnimation {
+        id: lineSwap
+        NumberAnimation { target: root.lineOut; property: "opacity"; to: 0; duration: 374; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.64, 0, 0.78, 0, 1, 1] }
+        NumberAnimation { target: root.lineOut; property: "offsetY"; to: -13; duration: 374; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.64, 0, 0.78, 0, 1, 1] }
+        NumberAnimation { target: root.lineOut; property: "blurPx"; to: 6; duration: 374; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.64, 0, 0.78, 0, 1, 1] }
+        SequentialAnimation {
+            PauseAnimation { duration: root.lineInDelay }
+            ParallelAnimation {
+                NumberAnimation { target: root.lineIn; property: "opacity"; to: 1; duration: 547; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1] }
+                NumberAnimation { target: root.lineIn; property: "offsetY"; to: 0; duration: 547; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1] }
+                NumberAnimation { target: root.lineIn; property: "blurPx"; to: 0; duration: 547; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1] }
+            }
+        }
+    }
     FrameAnimation {
         running: root.driftOrigin > 0 && root.wallpaperDrift > 0
         onTriggered: root.wallpaperDrift = root.driftAt(Date.now())

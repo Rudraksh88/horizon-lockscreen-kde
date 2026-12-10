@@ -67,6 +67,8 @@ add_custom_target(horizon-shell ALL
         "${CMAKE_SOURCE_DIR}/shaders/sleep-veil.frag"
     COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/glass-edge.frag.qsb"
         "${CMAKE_SOURCE_DIR}/shaders/glass-edge.frag"
+    COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/line-mask.frag.qsb"
+        "${CMAKE_SOURCE_DIR}/shaders/line-mask.frag"
     COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/vibrant-text.frag.qsb"
         "${CMAKE_SOURCE_DIR}/shaders/vibrant-text.frag"
     COMMAND ${HORIZON_QSB} -o "${HORIZON_SHELL}/contents/lockscreen/glass-disc.frag.qsb"
