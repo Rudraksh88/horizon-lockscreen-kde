@@ -83,6 +83,7 @@ T.Menu {
         GlassCapsule {
             anchors.fill: parent
             backdrop: menu.backdrop
+            itemScale: menu.scale
             radius: KvantumStyle.radius
             cornerRatio: KvantumStyle.squircle
             fillColor: KvantumStyle.fill

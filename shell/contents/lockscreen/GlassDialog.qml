@@ -45,12 +45,17 @@ Item {
     readonly property real radius: 32
     // The cubic corner handle macdialog shares with the compositor's squircle.
     readonly property real cornerRatio: 0.757
-    // The screen behind, darkened: macdialog's backdrop surface.
+    // The screen behind, darkened: macdialog's backdrop surface, fading in
+    // and out over 90 ms.
     readonly property real dim: 0.6
+    property real dimLevel: root.shown ? root.dim : 0
+    Behavior on dimLevel { NumberAnimation { duration: 90 } }
     // macdialog's fill, Qt.rgba(0.16, 0.16, 0.16, 0.3), as it reads over the
     // dimmed screen the compositor blurs: one fill over the undimmed backdrop.
+    // It follows the dim as it fades, as a compositor's blur sees it, or the
+    // card would stay dark while the screen behind it brightened.
     readonly property color fill: {
-        const a = 1 - (1 - root.dim) * (1 - 0.3);
+        const a = 1 - (1 - root.dimLevel) * (1 - 0.3);
         return Qt.rgba(0.16 * 0.3 / a, 0.16 * 0.3 / a, 0.16 * 0.3 / a, a);
     }
     readonly property string fontFamily: Qt.fontFamilies().includes("Inter Variable") ? "Inter Variable" : "Inter"
@@ -186,8 +191,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: root.shown ? root.dim : 0
-        Behavior on opacity { NumberAnimation { duration: 90 } }
+        opacity: root.dimLevel
         MouseArea {
             anchors.fill: parent
             hoverEnabled: true
@@ -278,6 +282,7 @@ Item {
             radius: root.radius
             cornerRatio: root.cornerRatio
             fillColor: root.fill
+            itemScale: card.scale
             rimLight: 0
             deepLight: 0
             outerOpacity: 0

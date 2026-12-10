@@ -37,6 +37,9 @@ layout(std140, binding = 0) uniform buf {
     float outerCenterStrength;
     float outerCornerReach;
     vec2 windowSize;
+    // The scale the item is drawn at by its ancestors' animations: the
+    // backdrop stays put under it, as a compositor's blur does.
+    float itemScale;
     float flipY;
     float shift;
     // The light round the sides, as a share of the rim's, which the vertical
@@ -132,8 +135,10 @@ float band(float d, float a, float b) {
 }
 
 void main() {
-    // Device pixels per logical pixel, from how fast the texture coordinate changes.
-    float dpr = 1.0 / max(abs(dFdx(qt_TexCoord0.x)) * itemSize.x, 1e-4);
+    // Device pixels per logical pixel, from how fast the texture coordinate
+    // changes, less the scale the item is drawn at: scaled, it covers fewer
+    // device pixels, and the backdrop would slide with it.
+    float dpr = 1.0 / max(abs(dFdx(qt_TexCoord0.x)) * itemSize.x * max(itemScale, 1e-4), 1e-4);
     vec2 window = gl_FragCoord.xy / dpr;
     if (flipY > 0.5) window.y = windowSize.y - window.y;
 

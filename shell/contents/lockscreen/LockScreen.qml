@@ -407,13 +407,25 @@ Item {
         ShaderEffectSource {
             anchors.fill: parent
             sourceItem: wifiDialog.open ? greeter : null
+            textureSize: dialogSceneCopy.textureSize
         }
         ShaderEffectSource {
             anchors.fill: parent
             sourceItem: wifiDialog.open ? menuBar : null
+            textureSize: dialogSceneCopy.textureSize
         }
     }
-    // That, blurred half as much as the greeter's own glass. Its layer stays
+    // At half size, as the greeter's own glass takes the wallpaper, so the
+    // blur below means what it means there.
+    ShaderEffectSource {
+        id: dialogSceneCopy
+        width: root.width
+        height: root.height
+        visible: false
+        sourceItem: dialogScene
+        textureSize: Qt.size(Math.ceil(root.width / 2), Math.ceil(root.height / 2))
+    }
+    // That, blurred: 0.2 where the greeter's glass has 0.5. Its layer stays
     // on: one switched on later, on an item never shown, is never drawn, and
     // the card showed black. With the dialog down it holds the wallpaper
     // alone, redrawn only when that changes.
@@ -424,11 +436,11 @@ Item {
         height: root.height
         visible: false
         layer.enabled: true
-        source: dialogScene
+        source: dialogSceneCopy
         autoPaddingEnabled: false
         blurEnabled: true
         blurMax: 64
-        blur: 0.25
+        blur: 0.2
         saturation: 0.25
     }
     GlassDialog {

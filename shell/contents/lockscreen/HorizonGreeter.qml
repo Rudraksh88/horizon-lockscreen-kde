@@ -275,6 +275,7 @@ Item {
                 width: 232
                 height: 38
                 backdrop: backdrop
+                itemScale: root.foregroundScale
                 // The field's contents, vibrant together, each at its own opacity,
                 // and light or dark with the name.
                 Item {

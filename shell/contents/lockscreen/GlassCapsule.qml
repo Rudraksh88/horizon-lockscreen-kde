@@ -31,6 +31,9 @@ Item {
     // menus have it, the dock's capsules do not.
     property real sideRim: 0
     readonly property bool glass: GraphicsInfo.api !== GraphicsInfo.Software
+    // The scale its ancestors draw it at, when they animate one: the
+    // backdrop then stays put under it, as a compositor's blur does.
+    property real itemScale: 1
 
     ShaderEffect {
         // Room for the outline's antialiasing.
@@ -54,6 +57,7 @@ Item {
         readonly property real outerCenterStrength: surface.outerCenterStrength
         readonly property real outerCornerReach: surface.outerCornerReach
         readonly property vector2d windowSize: Qt.vector2d(Window.width, Window.height)
+        readonly property real itemScale: surface.itemScale
         // OpenGL's window coordinates start at the bottom.
         readonly property real flipY: GraphicsInfo.api === GraphicsInfo.OpenGL ? 1 : 0
         readonly property real sideRim: surface.sideRim
