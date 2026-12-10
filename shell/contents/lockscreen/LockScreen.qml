@@ -415,8 +415,9 @@ Item {
             textureSize: dialogSceneCopy.textureSize
         }
     }
-    // At half size, as the greeter's own glass takes the wallpaper, so the
-    // blur below means what it means there.
+    // At half size, as the greeter's own glass takes the wallpaper: cheaper,
+    // and no softer for it, as MultiEffect measures its blur in its own
+    // item's pixels, not the copy's.
     ShaderEffectSource {
         id: dialogSceneCopy
         width: root.width
@@ -425,7 +426,8 @@ Item {
         sourceItem: dialogScene
         textureSize: Qt.size(Math.ceil(root.width / 2), Math.ceil(root.height / 2))
     }
-    // That, blurred: 0.2 where the greeter's glass has 0.5. Its layer stays
+    // That, frosted as the greeter's glass frosts the wallpaper (0.5): the
+    // clock behind the card reads as soft shapes, not digits. Its layer stays
     // on: one switched on later, on an item never shown, is never drawn, and
     // the card showed black. With the dialog down it holds the wallpaper
     // alone, redrawn only when that changes.
@@ -440,7 +442,7 @@ Item {
         autoPaddingEnabled: false
         blurEnabled: true
         blurMax: 64
-        blur: 0.2
+        blur: 0.5
         saturation: 0.25
     }
     GlassDialog {
