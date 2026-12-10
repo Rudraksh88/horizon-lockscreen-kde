@@ -40,6 +40,7 @@ public:
     void prePaintScreen(ScreenPrePaintData &data) override;
     bool paintScreen(const RenderTarget &, const RenderViewport &, int, const Region &, LogicalOutput *) override;
     void postPaintScreen() override;
+    bool paintWindow(const RenderTarget &, const RenderViewport &, EffectWindow *, int, const Region &, WindowPaintData &) override;
     QString phase() const;
     int snapshotCount() const { return int(m_frames.size()); }
     int completedTransitions() const { return m_completed; }
@@ -58,6 +59,9 @@ public Q_SLOTS:
     bool captureNextFrame(const QString &path);
     bool captureOutputFrame(const QString &path, int index);
     bool saveSnapshot(const QString &path, int index);
+    // The greeter has drawn its first frame since the wake (LockScreen.qml):
+    // the screen it kept black shows the greeter again.
+    void wakeShown();
     // Announces the screen turning off (level 1) or waking (level 0) as a
     // real one would, for the greeter's animation.
     bool announceScreenSleep(double level, int duration);
@@ -150,5 +154,11 @@ private:
     bool m_screenOff = false;
     // Whether this unloaded KWin's kscreen effect, for the lock (holdKscreen).
     bool m_kscreenHeld = false;
+    // Whether the panel itself went off (TurningOff or Off), not only began to.
+    bool m_panelOff = false;
+    // Whether a wake keeps the screen black until the greeter's first frame
+    // since it (wakeShown), or m_wakeCoverTimeout.
+    bool m_wakeCover = false;
+    QTimer m_wakeCoverTimeout;
 };
 }

@@ -262,6 +262,9 @@ HorizonEffect::HorizonEffect()
     }
     m_wallpaperReload.start();
     connect(workspace(), &Workspace::dpmsStateChanged, this, &HorizonEffect::dpmsChanged);
+    m_wakeCoverTimeout.setSingleShot(true);
+    m_wakeCoverTimeout.setInterval(1500);
+    connect(&m_wakeCoverTimeout, &QTimer::timeout, this, &HorizonEffect::wakeShown);
     // A session already locked, once KWin has loaded every effect.
     QTimer::singleShot(0, this, &HorizonEffect::holdKscreen);
     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
@@ -293,7 +296,10 @@ bool HorizonEffect::supported()
         && (ScreenLocker::KSldApp::self() || qEnvironmentVariableIntValue("HORIZON_LOCK_TEST_MODE") == 1);
 }
 
-bool HorizonEffect::isActive() const { return (m_phase != Phase::Idle || !m_capturePath.isEmpty()) && !m_capturing; }
+bool HorizonEffect::isActive() const
+{
+    return ((m_phase != Phase::Idle || !m_capturePath.isEmpty()) && !m_capturing) || m_wakeCover;
+}
 bool HorizonEffect::blocksDirectScanout() const { return isActive(); }
 bool HorizonEffect::wallpaperReady() const { return m_wallpaper && m_textureSource == m_wallpaperSource; }
 qulonglong HorizonEffect::libraryInode() const { return s_libraryInode; }
@@ -591,14 +597,27 @@ void HorizonEffect::dpmsChanged(std::chrono::milliseconds animationTime)
         // wakes the greeter all the same, which then starts from dark, as
         // KWin's own fade in does; else only that plain fade would show.
         const bool wake = m_screenDark || (m_screenOff && !sessionUnlocked() && m_phase == Phase::Idle);
+        // The panel shows whatever the greeter last drew until its first
+        // frame since the wake, a moment after the backlight is up: the lock
+        // screen at rest when it was locked with the screen already off. So
+        // the screen stays black until then (wakeShown). Not after only
+        // beginning to turn off: the greeter is still drawing then, and a
+        // black blink would cut its turn back.
+        if (wake && m_panelOff) {
+            m_wakeCover = true;
+            m_wakeCoverTimeout.start();
+            effects->addRepaintFull();
+        }
         m_screenDark = false;
         m_screenOff = false;
+        m_panelOff = false;
         if (wake) Q_EMIT screenSleep(0, s_wakeDuration);
         break;
     }
     case Workspace::DpmsState::TurningOff:
     case Workspace::DpmsState::Off:
         m_screenOff = true;
+        m_panelOff = true;
         break;
     }
     // A hold put off while KWin faded the screen out; after kscreen has
@@ -931,6 +950,23 @@ void HorizonEffect::postPaintScreen()
 {
     effects->postPaintScreen();
     if (isActive()) effects->addRepaintFull();
+}
+
+// Black by brightness rather than opacity: a window still painted still has
+// its frames called for, so the greeter can draw the frame that ends this.
+bool HorizonEffect::paintWindow(const RenderTarget &target, const RenderViewport &viewport, EffectWindow *w, int mask,
+                                const Region &region, WindowPaintData &data)
+{
+    if (m_wakeCover) data.multiplyBrightness(0.0);
+    return effects->paintWindow(target, viewport, w, mask, region, data);
+}
+
+void HorizonEffect::wakeShown()
+{
+    if (!m_wakeCover) return;
+    m_wakeCover = false;
+    m_wakeCoverTimeout.stop();
+    effects->addRepaintFull();
 }
 }
 

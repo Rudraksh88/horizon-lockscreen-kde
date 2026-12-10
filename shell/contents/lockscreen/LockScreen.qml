@@ -94,6 +94,10 @@ Item {
     // Woken while still fading out, the next frame comes at once. -1 when no
     // wake waits; else its duration.
     property int pendingWake: -1
+    // KWin keeps the screen black after a wake from the panel off until told
+    // the greeter has drawn since (HorizonEffect::wakeShown): the frame after
+    // the wake's first, so that black one is surely on screen by then.
+    property bool wakeToReport: false
     Timer {
         id: wakeFallback
         // In case no frame comes at all.
@@ -102,16 +106,40 @@ Item {
     }
     Connections {
         target: root.Window.window
-        function onFrameSwapped(): void { if (root.pendingWake >= 0) root.startWake(); }
+        function onFrameSwapped(): void {
+            if (root.pendingWake >= 0) {
+                root.startWake();
+            } else if (root.wakeToReport) {
+                root.wakeToReport = false;
+                DBus.SessionBus.asyncCall({
+                    service: "org.kde.KWin",
+                    path: "/HorizonLock",
+                    iface: "org.kde.HorizonLock",
+                    member: "wakeShown",
+                    arguments: []
+                });
+            }
+        }
     }
     function sleepSignal(level: real, duration: int): void {
         if (level > 0.5) {
             root.pendingWake = -1;
+            root.wakeToReport = false;
             wakeFallback.stop();
             root.animateSleep(level, duration);
             return;
         }
+        // Woken without having gone dark: the screen went off before the
+        // lock, or for a suspend, and the greeter came up lit behind it.
+        // Black at once, before anything is drawn, so the first frame since
+        // the wake is black: the screen was.
+        if (!sleepAnimation.running && root.wallpaperDark <= 0 && root.uiDark <= 0) {
+            root.wallpaperDark = 1;
+            root.uiDark = 1;
+            root.uiMove = 1;
+        }
         root.pendingWake = Math.max(0, duration);
+        root.wakeToReport = true;
         wakeFallback.restart();
         if (root.Window.window) root.Window.window.update();
     }
@@ -123,16 +151,8 @@ Item {
         root.animateSleep(0, duration);
     }
     function animateSleep(level: real, duration: int): void {
-        const settled = !sleepAnimation.running;
         sleepAnimation.stop();
         const dark = level > 0.5;
-        // Woken without having gone dark: the screen went off before the lock,
-        // or for a suspend. It was black, so this starts from black.
-        if (!dark && settled && root.wallpaperDark <= 0 && root.uiDark <= 0) {
-            root.wallpaperDark = 1;
-            root.uiDark = 1;
-            root.uiMove = 1;
-        }
         if (root.wallpaperDark <= 0 || root.wallpaperDark >= 1) root.waking = !dark;
         // Going dark it must finish in the time KWin gives before the screen
         // turns off; waking it takes at least wakeDuration.
