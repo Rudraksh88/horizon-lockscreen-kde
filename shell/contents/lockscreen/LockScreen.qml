@@ -270,6 +270,7 @@ Item {
     // The menu bar, fading and shrinking with the rest as the screen turns
     // off.
     Item {
+        id: menuBar
         anchors.fill: parent
         opacity: root.uiFade
         scale: root.uiScale
@@ -389,10 +390,33 @@ Item {
             glyphHeight: 30
         }
     }
-    // The dialog's glass shows the wallpaper blurred half as much as the
-    // greeter's own. Its layer stays on: one switched on later, on an item
-    // never shown, is never drawn, and the card showed black. It is redrawn
-    // only when the wallpaper changes.
+    // What the dialog's glass shows through: everything behind it, as a
+    // compositor's blur behind a window would see it. The wallpaper, then the
+    // greeter (the clock and the rest) and the menu bar, copied only while the
+    // dialog is up.
+    Item {
+        id: dialogScene
+        width: root.width
+        height: root.height
+        visible: false
+        // The wallpaper's half-size copy, drawn as is.
+        ShaderEffect {
+            anchors.fill: parent
+            readonly property var source: greeter.clearBackdrop
+        }
+        ShaderEffectSource {
+            anchors.fill: parent
+            sourceItem: wifiDialog.open ? greeter : null
+        }
+        ShaderEffectSource {
+            anchors.fill: parent
+            sourceItem: wifiDialog.open ? menuBar : null
+        }
+    }
+    // That, blurred half as much as the greeter's own glass. Its layer stays
+    // on: one switched on later, on an item never shown, is never drawn, and
+    // the card showed black. With the dialog down it holds the wallpaper
+    // alone, redrawn only when that changes.
     Backdrop {
         id: dialogBackdrop
         shift: greeter.wallpaperDrift
@@ -400,7 +424,7 @@ Item {
         height: root.height
         visible: false
         layer.enabled: true
-        source: greeter.clearBackdrop
+        source: dialogScene
         autoPaddingEnabled: false
         blurEnabled: true
         blurMax: 64
