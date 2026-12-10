@@ -5,9 +5,11 @@ import org.kde.plasma.networkmanagement as PlasmaNM
 
 // Wi-Fi, from Plasma's network applet models: the signal in the bar, and a
 // menu that turns Wi-Fi on or off and lists the networks in range. Saved and
-// open networks connect from here; a new network that needs a password is
-// listed, unavailable, since the lock screen cannot show the password dialog.
-// Hidden without a Wi-Fi device. Greeters load it through a Loader, so a
+// open networks connect from here. One that needs a password asks for it
+// through the greeter's own dialog (passwordRequested), since Plasma's cannot
+// show over a lock screen, and joins with it (join). Enterprise networks need
+// more than a password and are listed, unavailable. Hidden without a Wi-Fi
+// device. Greeters load it through a Loader, so a
 // missing Plasma module costs only this item.
 TrayButton {
     id: tray
@@ -33,19 +35,95 @@ TrayButton {
     PlasmaNM.Handler { id: handler }
     PlasmaNM.NetworkModel { id: networkModel }
     PlasmaNM.AppletProxyModel { id: networks; sourceModel: networkModel }
-    // NetworkModel's ConnectionType, ConnectionStatus and SecurityType.
+    // NetworkModel's ConnectionType and ConnectionStatus, and NetworkManager's
+    // device states.
     readonly property int wireless: 14
+    readonly property int activating: 1
     readonly property int activated: 2
-    readonly property int unsecured: 1
+    readonly property int deactivated: 4
+    readonly property int needAuth: 60
+    readonly property int deviceFailed: 120
+
+    // NetworkManager's WirelessSecurityType: open with none, OWE or unknown;
+    // a password for WEP, WPA, WPA2 and WPA3 Personal; anything else is
+    // enterprise.
+    function isOpen(type: int): bool { return type <= 0 || type === 10; }
+    function passwordKind(type: int): string {
+        return ({ 1: "WEP", 4: "WPA", 6: "WPA2", 8: "WPA3" })[type] || "";
+    }
+    // A network connects from here if it is saved, open, or takes a password.
+    function usable(row: var): bool {
+        return Boolean(row.Uuid) || isOpen(row.SecurityType) || passwordKind(row.SecurityType).length > 0;
+    }
+
+    // A network that needs a password: { ssid, security, device, specific }.
+    signal passwordRequested(var network)
+    // The join that the dialog started ended, joined or not, and why not.
+    signal joinFinished(bool joined, string message)
+    // The network being joined with a password, with the connection that
+    // joining made once it is known: { ssid, device, specific, path, activating }.
+    property var joining: null
 
     function connect(row: var): void {
         if (row.ConnectionState === activated) return;
+        const kind = passwordKind(row.SecurityType);
         if (row.Uuid) handler.activateConnection(row.ConnectionPath, row.DevicePath, row.SpecificPath);
+        else if (kind) passwordRequested({ ssid: row.Ssid || row.Name, security: kind, device: row.DevicePath, specific: row.SpecificPath });
         else handler.addAndActivateConnection(row.DevicePath, row.SpecificPath);
     }
-    // A network connects from here if it is saved, or open.
-    function usable(row: var): bool {
-        return Boolean(row.Uuid) || row.SecurityType <= unsecured;
+    function join(network: var, password: string): void {
+        abandonJoin();
+        joining = { ssid: network.ssid, device: network.device, specific: network.specific, path: "", activating: false };
+        joinTimeout.restart();
+        handler.addAndActivateConnection(network.device, network.specific, password);
+    }
+    // Stops a join that has not finished, and forgets the connection it made,
+    // so a wrong password leaves no saved network behind. Removing it also
+    // ends NetworkManager's request for new secrets, and so the password
+    // dialog Plasma raised for it behind the lock screen.
+    function abandonJoin(): void {
+        joinTimeout.stop();
+        needAuthTimeout.stop();
+        const attempt = joining;
+        joining = null;
+        if (attempt && attempt.path) {
+            handler.deactivateConnection(attempt.path, attempt.device);
+            handler.removeConnection(attempt.path);
+        }
+    }
+    function failJoin(message: string): void {
+        abandonJoin();
+        joinFinished(false, message);
+    }
+    // The joined network's row, as it changes.
+    function joinProgress(state: int, deviceState: int, path: string): void {
+        if (!joining) return;
+        if (path) joining.path = path;
+        if (state === activated) {
+            joinTimeout.stop();
+            needAuthTimeout.stop();
+            joining = null;
+            joinFinished(true, "");
+            return;
+        }
+        if (state === activating) joining.activating = true;
+        if (!joining.activating) return;
+        // Asking for the password again after the handshake is a wrong one.
+        // A moment's ask is Plasma's wallet handing over the one just given.
+        if (deviceState === needAuth) needAuthTimeout.start();
+        else needAuthTimeout.stop();
+        if (deviceState === deviceFailed || state === deactivated)
+            failJoin(qsTr("Couldn’t join “%1”.").arg(joining.ssid));
+    }
+    Timer {
+        id: needAuthTimeout
+        interval: 2500
+        onTriggered: tray.failJoin(qsTr("The password is incorrect."))
+    }
+    Timer {
+        id: joinTimeout
+        interval: 30000
+        onTriggered: if (tray.joining) tray.failJoin(qsTr("“%1” didn’t respond.").arg(tray.joining.ssid))
     }
 
     WifiGlyph {
@@ -85,12 +163,17 @@ TrayButton {
                 checkable: true
                 checked: model.ConnectionState === tray.activated
                 enabled: tray.usable(model)
+                // The row of the network being joined, as it changes.
+                readonly property bool joined: tray.joining !== null && model.Ssid === tray.joining.ssid
+                                               && model.DevicePath === tray.joining.device
+                readonly property var joinState: joined ? [model.ConnectionState, model.DeviceState, model.ConnectionPath] : null
+                onJoinStateChanged: if (joinState) tray.joinProgress(joinState[0], joinState[1], joinState[2] || "")
                 trailing: Component {
                     Row {
                         spacing: 6
                         SymbolIcon {
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: network.model.SecurityType > tray.unsecured
+                            visible: !tray.isOpen(network.model.SecurityType)
                             name: "lock.fill"
                             glyphHeight: 10
                             opacity: 0.75

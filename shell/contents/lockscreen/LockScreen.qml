@@ -321,7 +321,21 @@ Item {
                 Connections {
                     target: wifiTray.item
                     ignoreUnknownSignals: true
-                    function onMenuClosed(): void { greeter.focusPassword(); }
+                    // A row that asked for a password closes the menu after the
+                    // dialog has opened: the keyboard stays in the dialog.
+                    function onMenuClosed(): void {
+                        if (wifiDialog.open) wifiDialog.focusDefault();
+                        else greeter.focusPassword();
+                    }
+                    function onPasswordRequested(network: var): void {
+                        wifiDialog.network = network;
+                        wifiDialog.ask();
+                    }
+                    function onJoinFinished(joined: bool, message: string): void {
+                        if (!wifiDialog.open) return;
+                        if (joined) wifiDialog.close();
+                        else wifiDialog.reject(message);
+                    }
                 }
             }
             PowerTray {
@@ -358,6 +372,44 @@ Item {
                 onMenuClosed: greeter.focusPassword()
             }
         }
+    }
+
+    // The password for a Wi-Fi network that needs one (WifiTray), in a mac
+    // alert over everything else, fading with the rest as the screen turns off.
+    component WifiBadge: Rectangle {
+        // As macOS's Wi-Fi icon: the symbol in white on a blue tile.
+        radius: 15
+        gradient: Gradient {
+            GradientStop { position: 0; color: "#4ba8ff" }
+            GradientStop { position: 1; color: "#0a6ff0" }
+        }
+        WifiGlyph {
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: 2
+            glyphHeight: 30
+        }
+    }
+    GlassDialog {
+        id: wifiDialog
+        objectName: "wifiDialog"
+        // { ssid, security, device, specific }, from WifiTray.
+        property var network: null
+        anchors.fill: parent
+        z: 10
+        opacity: root.uiFade
+        backdrop: greeter.backdrop
+        cardWidth: 320
+        icon: Component { WifiBadge {} }
+        headline: network ? qsTr("The Wi-Fi network “%1” requires a %2 password.").arg(network.ssid).arg(network.security) : ""
+        hasInput: true
+        placeholder: qsTr("Password")
+        buttons: [{ text: qsTr("Join"), code: 0, role: "primary" }, { text: qsTr("Cancel"), code: 1, role: "cancel" }]
+        onAnswered: (code, value) => {
+            if (!wifiTray.item) return;
+            if (code === 0) wifiTray.item.join(network, value);
+            else wifiTray.item.abandonJoin();
+        }
+        onClosed: greeter.focusPassword()
     }
 
     // Everyone who can sign in, for the greeter's user list, and their running

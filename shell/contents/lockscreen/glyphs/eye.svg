@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   version="1.1"
+   width="30px"
+   height="30px"
+   viewBox="0,0,256,256"
+   id="svg2"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs2" />
+  <g
+     fill="#ffffff"
+     fill-rule="nonzero"
+     stroke="none"
+     stroke-width="1"
+     stroke-linecap="butt"
+     stroke-linejoin="miter"
+     stroke-miterlimit="10"
+     stroke-dasharray="none"
+     stroke-dashoffset="0"
+     font-family="none"
+     font-weight="none"
+     font-size="none"
+     text-anchor="none"
+     style="mix-blend-mode:normal"
+     id="g2"
+     transform="matrix(0.95000037,0,0,0.95000037,6.4000001,6.4000001)">
+    <g
+       transform="scale(8.53333)"
+       id="g1">
+      <path
+         d="M 15,5 C 6.0817,5 0.32099,14.21118 0.2168,14.37891 0.07656,14.55557 1.5e-4,14.77445 0,15 c 1.8e-4,0.1935 0.05649,0.38279 0.16211,0.54492 0.0013,0.002 0.0026,0.0039 0.00391,0.0059 C 0.18321,15.58626 5.01884,25 15,25 c 9.93882,0 14.76733,-9.32126 14.82617,-9.43555 0.004,-0.0065 0.0079,-0.01298 0.01172,-0.01953 C 29.94351,15.38279 29.99982,15.1935 30,15 c -4e-5,-0.22465 -0.07572,-0.44275 -0.21484,-0.61914 -6.5e-4,-6.5e-4 -0.0013,-0.0013 -0.002,-0.002 C 29.67902,14.21118 23.9183,5 15.00001,5 Z m 0,3 c 3.866,0 7,3.134 7,7 0,3.866 -3.134,7 -7,7 -3.866,0 -7,-3.134 -7,-7 0,-3.866 3.134,-7 7,-7 z m 0,4 c -1.65685,0 -3,1.34315 -3,3 0,1.65685 1.34315,3 3,3 1.65685,0 3,-1.34315 3,-3 0,-1.65685 -1.34315,-3 -3,-3 z"
+         id="path1" />
+    </g>
+  </g>
+</svg>
