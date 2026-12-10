@@ -25,6 +25,11 @@ Item {
     property bool confirmUnlock: false
     property bool secretPrompt: true
     property real foregroundOpacity: 0
+    // The screen turning off (LockScreen.qml): how much of the shade and of
+    // the foreground is left, and the foreground's scale about the centre.
+    property real backdropFade: 1
+    property real foregroundFade: 1
+    property real foregroundScale: 1
     // How far below its place the foreground is. It rises in, and rises on out.
     property real foregroundShift: 16
     // Whether the greeter's first frame is on screen. The entrance starts then
@@ -128,12 +133,13 @@ Item {
     }
 
     // Without a wallpaper, the greeter draws its own horizon.
-    Rectangle { anchors.fill: parent; color: "#080d16"; visible: !root.wallpaper }
+    Rectangle { anchors.fill: parent; color: "#080d16"; visible: !root.wallpaper; opacity: root.backdropFade }
     ShaderEffect {
         id: horizon
         anchors.fill: parent
         visible: !root.wallpaper && root.glass
         property vector2d viewportSize: Qt.vector2d(width, height)
+        opacity: root.backdropFade
         fragmentShader: Qt.resolvedUrl("horizon.frag.qsb")
     }
     ShaderEffectSource {
@@ -166,7 +172,7 @@ Item {
     // its top and bottom edges would show.
     Rectangle {
         anchors.fill: parent
-        opacity: root.foregroundOpacity
+        opacity: root.foregroundOpacity * root.backdropFade
         gradient: Gradient {
             GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.20) }
             GradientStop { position: 0.34; color: Qt.rgba(0, 0, 0, 0) }
@@ -178,7 +184,8 @@ Item {
     Item {
         id: foreground
         anchors.fill: parent
-        opacity: root.foregroundOpacity
+        opacity: root.foregroundOpacity * root.foregroundFade
+        scale: root.foregroundScale
         // Rise into place, and clear the compositor's on-screen keyboard when shown.
         transform: Translate {
             y: root.foregroundShift

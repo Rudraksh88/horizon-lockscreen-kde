@@ -9,6 +9,7 @@
 #include <QImage>
 #include <QThreadPool>
 #include <QTimer>
+#include <chrono>
 #include <map>
 #include <vector>
 
@@ -57,9 +58,19 @@ public Q_SLOTS:
     bool captureNextFrame(const QString &path);
     bool captureOutputFrame(const QString &path, int index);
     bool saveSnapshot(const QString &path, int index);
+    // Announces the screen turning off (level 1) or waking (level 0) as a
+    // real one would, for the greeter's animation.
+    bool announceScreenSleep(double level, int duration);
+
+Q_SIGNALS:
+    // The screen is about to turn off (level 1) or has woken (level 0) under
+    // the lock screen; the greeter fades and shrinks its layers over
+    // `duration` ms (LockScreen.qml).
+    void screenSleep(double level, int duration);
 
 private Q_SLOTS:
     void prepareForSleep(bool sleeping);
+    void dpmsChanged(std::chrono::milliseconds animationTime);
     void holdClosedGreeter(KWin::EffectWindow *window);
     void releaseGreeter();
 
@@ -131,5 +142,7 @@ private:
     QString m_lastError;
     QString m_capturePath;
     QString m_captureOutput;
+    // Whether the greeter was told the screen is going dark.
+    bool m_screenDark = false;
 };
 }

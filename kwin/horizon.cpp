@@ -17,6 +17,7 @@
 #include <scene/item.h>
 #include <scene/scene.h>
 #include <scene/workspacescene.h>
+#include <workspace.h>
 #include <QDBusConnection>
 #include <QDir>
 #include <QFile>
@@ -150,6 +151,12 @@ static constexpr int s_greeterHold = 2000;
 static constexpr float s_driftStart = 0.04f;
 static constexpr float s_driftSettle = 1400; // ms
 
+// As the screen turns off over the lock screen, the greeter fades and shrinks
+// its layers to black in the time KWin gives the screen before it turns off
+// (kwinrc [Effect-Kscreen] Duration, 250 ms by default); waking, it returns
+// over s_wakeDuration, or longer if the greeter takes longer.
+static constexpr int s_wakeDuration = 900; // ms
+
 static QString transitionRecordPath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + QStringLiteral("/horizon-lock.conf");
@@ -251,11 +258,12 @@ HorizonEffect::HorizonEffect()
         watchOutput(output);
     }
     m_wallpaperReload.start();
+    connect(workspace(), &Workspace::dpmsStateChanged, this, &HorizonEffect::dpmsChanged);
     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
         QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
         QStringLiteral("PrepareForSleep"), this, SLOT(prepareForSleep(bool)));
     QDBusConnection::sessionBus().registerObject(QStringLiteral("/HorizonLock"), this,
-        QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllProperties);
+        QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSignals);
     qCInfo(horizonLog) << "Horizon effect loaded; native locker present" << bool(locker);
 }
 
@@ -548,6 +556,37 @@ bool HorizonEffect::saveSnapshot(const QString &path, int index)
     const auto it = m_frames.find(effects->screens().at(index));
     if (it == m_frames.end() || !effects->makeOpenGLContextCurrent()) return false;
     return it->second->source->toImage().flipped(Qt::Vertical).save(path);
+}
+
+bool HorizonEffect::announceScreenSleep(double level, int duration)
+{
+    if (qEnvironmentVariableIntValue("HORIZON_LOCK_TEST_MODE") != 1) return false;
+    Q_EMIT screenSleep(std::clamp(level, 0.0, 1.0), std::max(0, duration));
+    return true;
+}
+
+// KWin asks for the screen off in three steps: AboutToTurnOff, for its
+// animation time; TurningOff, the outputs going dark; Off. Any input, or a
+// request, brings it back On. The greeter animates its own layers; this only
+// tells it when, and for how long.
+void HorizonEffect::dpmsChanged(std::chrono::milliseconds animationTime)
+{
+    switch (workspace()->dpmsState()) {
+    case Workspace::DpmsState::AboutToTurnOff:
+        // Over the lock screen alone, and not during its own transitions.
+        if (sessionUnlocked() || m_phase != Phase::Idle) return;
+        m_screenDark = true;
+        Q_EMIT screenSleep(1, int(animationTime.count()));
+        break;
+    case Workspace::DpmsState::On:
+        if (!m_screenDark) return;
+        m_screenDark = false;
+        Q_EMIT screenSleep(0, s_wakeDuration);
+        break;
+    case Workspace::DpmsState::TurningOff:
+    case Workspace::DpmsState::Off:
+        break;
+    }
 }
 
 void HorizonEffect::prepareForSleep(bool sleeping)
