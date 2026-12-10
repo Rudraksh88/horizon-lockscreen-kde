@@ -67,6 +67,8 @@ T.MenuItem {
     }
     // Shown at the right of the row, if set.
     property Component trailing: null
+    // Shown just after the text, if set: a spinner beside a heading, say.
+    property Component beside: null
     // A value at the right of the row, such as the battery's charge beside
     // its heading: the row's face and weight at the subtext's size, in the
     // subtext's vibrancy, centred on the row's capitals.
@@ -85,7 +87,7 @@ T.MenuItem {
     readonly property real highlightInset: KvantumStyle.frameInset + KvantumStyle.highlightMargin
 
     visible: shown
-    implicitWidth: separator ? 120 : textInset + label.implicitWidth + rightPadding
+    implicitWidth: separator ? 120 : textInset + label.implicitWidth + (beside ? besideLoader.width + 10 : 0) + rightPadding
     implicitHeight: !shown ? 0 : separator ? KvantumStyle.separatorHeight
         : info ? Math.round(label.implicitHeight)
         : overInfo ? Math.round(2 * (18 - (below as GlassMenuItem).baselineIn(below.implicitHeight) + natural.baselineOffset) - natural.implicitHeight)
@@ -199,6 +201,13 @@ T.MenuItem {
             layer.enabled: row.effects && visible
             layer.smooth: true
             layer.effect: MultiEffect { brightness: 8.8; contrast: 7.0; saturation: 0.0 }
+        }
+        // After the text, its middle on the text's capitals' middle.
+        Loader {
+            id: besideLoader
+            sourceComponent: row.beside
+            x: label.x + Math.min(label.implicitWidth, label.width) + 10
+            y: Math.round(label.y + label.baselineOffset + detailText.capitals.y + detailText.capitals.height / 2 - height / 2)
         }
         Loader {
             id: trailingLoader

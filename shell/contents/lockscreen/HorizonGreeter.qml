@@ -387,9 +387,23 @@ Item {
                 }
             }
             Text {
+                id: messageLabel
                 width: parent.width
                 text: [root.capsLocked ? qsTr("Caps Lock is on") : "", root.message].filter(value => value.length > 0).join("\n")
-                color: Qt.rgba(1, 1, 1, 0.86)
+                color: "white"
+                opacity: 0.86
+                // Vibrant, light or dark with the name and the field: they
+                // share its probe.
+                layer.enabled: root.glass && text.length > 0
+                layer.smooth: true
+                layer.effect: Vibrancy {
+                    settle: Qt.vector2d(0, -root.foregroundShift)
+                    scene: backdrop
+                    lift: 0.7
+                    darken: 0.46
+                    probe: Qt.rect(login.vibrantArea.x - messageLabel.x, login.vibrantArea.y - messageLabel.y,
+                                   login.vibrantArea.width, login.vibrantArea.height)
+                }
                 font { family: root.textFont; pixelSize: 12 }
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter

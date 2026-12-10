@@ -57,6 +57,42 @@ TrayButton {
         return Boolean(row.Uuid) || isOpen(row.SecurityType) || passwordKind(row.SecurityType).length > 0;
     }
 
+    // Whether the networks in range are being scanned for, as the menu shows
+    // it: from asking until NetworkManager reports a finished scan, the
+    // device's LastScan changing. Handler.scanning is true only while the
+    // request itself is in flight, a moment, and not at all when it puts the
+    // request off for NetworkManager's rate limit.
+    property bool scanning: false
+    // The Wi-Fi device's object path, from its networks' rows.
+    property string wifiDevice: ""
+    function scan(): void {
+        if (!wirelessOn) return;
+        scanning = true;
+        scanTimeout.restart();
+        handler.requestScan();
+    }
+    Timer {
+        id: scanTimeout
+        // A put-off request runs within ten seconds, and a scan takes a few.
+        interval: 15000
+        onTriggered: tray.scanning = false
+    }
+    onWirelessOnChanged: if (!wirelessOn) scanning = false
+    DBus.SignalWatcher {
+        enabled: tray.wifiDevice.length > 0
+        busType: DBus.BusType.System
+        service: "org.freedesktop.NetworkManager"
+        path: tray.wifiDevice
+        iface: "org.freedesktop.DBus.Properties"
+        // The watcher calls "dbus" + the signal's name.
+        function dbusPropertiesChanged(iface: string, changed: var, invalidated: var): void {
+            if (iface === "org.freedesktop.NetworkManager.Device.Wireless" && changed.LastScan !== undefined) {
+                scanTimeout.stop();
+                tray.scanning = false;
+            }
+        }
+    }
+
     // A network that needs a password: { ssid, security, device, specific }.
     signal passwordRequested(var network)
     // The join that the dialog started ended, joined or not, and why not.
@@ -193,11 +229,21 @@ TrayButton {
         id: menu
         backdrop: tray.backdrop
         minimumWidth: 240
-        onAboutToShow: if (tray.wirelessOn) handler.requestScan()
+        onAboutToShow: tray.scan()
         GlassMenuItem {
             bold: true
             plain: true
             text: qsTr("Wi-Fi")
+            // The dialog's spinner while the networks in range are scanned
+            // for, at the heading's own strength.
+            beside: Component {
+                Spinner {
+                    size: 14
+                    running: visible
+                    visible: tray.scanning
+                    opacity: 0.6
+                }
+            }
             trailing: Component {
                 GlassSwitch { checked: tray.wirelessOn }
             }
@@ -253,6 +299,7 @@ TrayButton {
             onObjectAdded: (index, object) => {
                 menu.insertItem(index + 3, object);
                 if (object.wifi) ++tray.networkCount;
+                if (object.wifi && !tray.wifiDevice) tray.wifiDevice = object.model.DevicePath || "";
             }
             onObjectRemoved: (index, object) => {
                 if (object.wifi) --tray.networkCount;
