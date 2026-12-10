@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
 
 // A user's picture, or their initial, on a circular pill of glass (GlassDisc,
-// the Glass Tray Control Center's disc). The picture sits inside the pill's
-// rim; the initial is vibrant, light added to the glass.
+// the Glass Tray Control Center's disc). The picture sits inside a ring of
+// the glass; the initial is vibrant, light added to the glass.
 GlassDisc {
     id: avatar
     property string source: ""
@@ -16,31 +15,34 @@ GlassDisc {
     width: 64
     height: 64
 
+    // The picture inside the disc's glass ring: 4 px at the login's 64, in
+    // proportion for the user list's smaller discs.
+    readonly property real ring: Math.max(2, Math.round(width * 4 / 64))
+    readonly property real dpr: Window.window ? Window.window.devicePixelRatio : Screen.devicePixelRatio
+    // The share of the picture the circle shows, in from its edges.
+    readonly property real zoom: 0.94
     Image {
         id: face
-        anchors { fill: parent; margins: 2 }
+        anchors { fill: parent; margins: avatar.ring }
         source: avatar.source.length === 0 ? "" : avatar.source.startsWith("/") ? "file://" + avatar.source : avatar.source
-        sourceSize: Qt.size(width * 2, height * 2)
+        // Loaded cropped square, its middle at the circle's size in device
+        // pixels, so it fills the circle whatever its shape, drawn one to one.
+        sourceSize: Qt.size(Math.ceil(width * avatar.dpr / avatar.zoom), Math.ceil(height * avatar.dpr / avatar.zoom))
         fillMode: Image.PreserveAspectCrop
+        smooth: true
+        mipmap: true
         visible: !avatar.glass && status === Image.Ready
-        layer.enabled: avatar.glass
     }
-    MultiEffect {
-        anchors.fill: face
-        source: face
+    // In an exact, antialiased circle (avatar-photo.frag).
+    ShaderEffect {
+        // Room past the circle for its antialiased edge.
+        readonly property real padding: 2
+        anchors { fill: face; margins: -padding }
         visible: avatar.glass && face.status === Image.Ready
-        maskEnabled: true
-        maskSource: faceMask
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1
-    }
-    Item {
-        id: faceMask
-        anchors.fill: face
-        visible: false
-        layer.enabled: avatar.glass
-        layer.smooth: true
-        Rectangle { anchors.fill: parent; radius: width / 2 }
+        readonly property Image source: face
+        readonly property vector2d itemSize: Qt.vector2d(width, height)
+        readonly property real zoom: avatar.zoom
+        fragmentShader: Qt.resolvedUrl("avatar-photo.frag.qsb")
     }
     Text {
         anchors.centerIn: parent
