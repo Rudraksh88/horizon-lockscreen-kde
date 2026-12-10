@@ -211,7 +211,9 @@ together start one after another.
 Desktop sessions (Plasma, Hyprland and so on) are chosen at login, which SDDM
 owns. Horizon's SDDM theme is the login window in the same style: the clock,
 the list of users, the field, and the menu bar with a desktop session picker
-added. Login Window… on the lock screen, and logging out, show it.
+added, and without Wi-Fi: Plasma's network models crash the greeter when it
+runs as SDDM's own user. Login Window… on the lock screen, and logging out,
+show it.
 
 ```sh
 cmake --build build

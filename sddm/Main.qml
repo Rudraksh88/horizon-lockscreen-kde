@@ -449,12 +449,12 @@ Item {
             visible: item !== null && item.available
             Component.onCompleted: setSource(Qt.resolvedUrl("BatteryTray.qml"), { backdrop: backdrop, probeItem: statusBar })
         }
-        Loader {
-            id: wifiTray
-            anchors.verticalCenter: parent.verticalCenter
-            visible: item !== null && item.available
-            Component.onCompleted: setSource(Qt.resolvedUrl("WifiTray.qml"), { backdrop: backdrop, probeItem: statusBar })
-        }
+        // No Wi-Fi here, unlike the lock screen. Plasma's network models crash
+        // the greeter as SDDM's own user: after a logout, with a user's
+        // connection already up, building them reads its wireless setting,
+        // which SDDM's user is not allowed to see, and dereferences the empty
+        // setting (NetworkManager::WirelessSetting::mode, libplasmanm_internal).
+        // The login window then never appears.
         PowerTray {
             anchors.verticalCenter: parent.verticalCenter
             backdrop: backdrop
