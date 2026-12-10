@@ -54,7 +54,7 @@ Item {
     // effect says when and for how long (HorizonEffect::screenSleep). It is a
     // staggered fade to black, moving as the lock transition moves. Going off,
     // the wallpaper goes first: black rises over it behind the lock's horizon
-    // wipe while it shrinks (sleep-veil.frag); once the wipe is 22% done, the
+    // wipe while it shrinks (sleep-veil.frag); a quarter of the way in, the
     // clock and the rest fade and shrink. Waking, they lead, and the wallpaper
     // rises back under the wipe, growing back into place. Every part runs
     // from where it is, so a wake that interrupts the fade turns it back
@@ -148,11 +148,15 @@ Item {
             phase.span = (until - from) * d * distance;
         };
         if (dark) {
-            // The wipe over the first 80%; the rest from 17.5%, fading until
-            // 85% and shrinking until the end.
-            set(wallpaperWipe, 0, 0.8, Easing.InOutSine);
-            set(uiFadePhase, 0.175, 0.85, Easing.InOutSine);
-            set(uiMovePhase, 0.175, 1, Easing.InOutSine);
+            // All of it over the first 75%, the rest from 17.5%, so the
+            // screen holds still and black for its last quarter. An eDP
+            // panel keeps the last still frame it was sent (panel self
+            // refresh) and can show it again as it wakes from a long sleep:
+            // moving to the end, it kept the lock screen from before, which
+            // flashed up ahead of the wake.
+            set(wallpaperWipe, 0, 0.75, Easing.InOutSine);
+            set(uiFadePhase, 0.175, 0.75, Easing.InOutSine);
+            set(uiMovePhase, 0.175, 0.75, Easing.InOutSine);
         } else {
             // Waking answers at once, easing out: the rest fade in over the
             // first half and grow over the first 70%; the wipe from 10% until
