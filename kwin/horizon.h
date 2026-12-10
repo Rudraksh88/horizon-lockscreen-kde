@@ -65,7 +65,8 @@ public Q_SLOTS:
 Q_SIGNALS:
     // The screen is about to turn off (level 1) or has woken (level 0) under
     // the lock screen; the greeter fades and shrinks its layers over
-    // `duration` ms (LockScreen.qml).
+    // `duration` ms (LockScreen.qml). It may wake without having gone dark,
+    // when the screen went off before the lock or for a suspend.
     void screenSleep(double level, int duration);
 
 private Q_SLOTS:
@@ -97,6 +98,7 @@ private:
     std::unique_ptr<Frame> allocateFrame(LogicalOutput *output);
     void beginLock();
     void beginUnlock();
+    void holdKscreen();
     void start(Phase phase, int duration);
     void finish();
     void clearFrames();
@@ -144,5 +146,9 @@ private:
     QString m_captureOutput;
     // Whether the greeter was told the screen is going dark.
     bool m_screenDark = false;
+    // Whether the screen went off by any path, over the lock screen or not.
+    bool m_screenOff = false;
+    // Whether this unloaded KWin's kscreen effect, for the lock (holdKscreen).
+    bool m_kscreenHeld = false;
 };
 }

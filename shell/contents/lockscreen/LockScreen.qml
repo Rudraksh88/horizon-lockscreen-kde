@@ -59,7 +59,7 @@ Item {
     // rises back under the wipe, growing back into place. Every part runs
     // from where it is, so a wake that interrupts the fade turns it back
     // smoothly. Each value runs from 0 (as normal) to 1 (dark, or shrunk).
-    readonly property int wakeDuration: 900
+    readonly property int wakeDuration: 700
     // Whether the wipe reveals the wallpaper, rising, instead of covering it.
     // Chosen only from rest, dark or awake: from partway, the wipe turns back.
     property bool waking: false
@@ -77,8 +77,9 @@ Item {
         property real delay
         property real span
         property real to
+        property int easing: Easing.InOutSine
         PauseAnimation { duration: phase.delay }
-        NumberAnimation { target: root; property: phase.property; to: phase.to; duration: phase.span; easing.type: Easing.InOutSine }
+        NumberAnimation { target: root; property: phase.property; to: phase.to; duration: phase.span; easing.type: phase.easing }
     }
     ParallelAnimation {
         id: sleepAnimation
@@ -86,30 +87,79 @@ Item {
         Phase { id: uiFadePhase; property: "uiDark"; span: 0 }
         Phase { id: uiMovePhase; property: "uiMove"; span: 0 }
     }
+    // A wake starts on the greeter's first frame after it, not at once: the
+    // panel takes 0.4 s or more to light, 0.9 s when woken just after turning
+    // off, and Qt draws nothing until KWin shows frames again, so an animation
+    // started at the wake would be mostly or wholly over when it appears.
+    // Woken while still fading out, the next frame comes at once. -1 when no
+    // wake waits; else its duration.
+    property int pendingWake: -1
+    Timer {
+        id: wakeFallback
+        // In case no frame comes at all.
+        interval: 1500
+        onTriggered: root.startWake()
+    }
+    Connections {
+        target: root.Window.window
+        function onFrameSwapped(): void { if (root.pendingWake >= 0) root.startWake(); }
+    }
+    function sleepSignal(level: real, duration: int): void {
+        if (level > 0.5) {
+            root.pendingWake = -1;
+            wakeFallback.stop();
+            root.animateSleep(level, duration);
+            return;
+        }
+        root.pendingWake = Math.max(0, duration);
+        wakeFallback.restart();
+        if (root.Window.window) root.Window.window.update();
+    }
+    function startWake(): void {
+        if (root.pendingWake < 0) return;
+        const duration = root.pendingWake;
+        root.pendingWake = -1;
+        wakeFallback.stop();
+        root.animateSleep(0, duration);
+    }
     function animateSleep(level: real, duration: int): void {
+        const settled = !sleepAnimation.running;
         sleepAnimation.stop();
         const dark = level > 0.5;
+        // Woken without having gone dark: the screen went off before the lock,
+        // or for a suspend. It was black, so this starts from black.
+        if (!dark && settled && root.wallpaperDark <= 0 && root.uiDark <= 0) {
+            root.wallpaperDark = 1;
+            root.uiDark = 1;
+            root.uiMove = 1;
+        }
         if (root.wallpaperDark <= 0 || root.wallpaperDark >= 1) root.waking = !dark;
         // Going dark it must finish in the time KWin gives before the screen
         // turns off; waking it takes at least wakeDuration.
         const d = dark ? Math.max(0, duration) : Math.max(root.wakeDuration, duration);
-        const set = (phase, from, until) => {
+        // Each layer's part of the schedule shrinks with how far it has to
+        // go, so one turned back partway returns at once, not over the whole
+        // schedule.
+        const set = (phase, from, until, easing) => {
+            const distance = Math.abs(root[phase.property] - level);
             phase.to = level;
-            phase.delay = from * d;
-            phase.span = (until - from) * d;
+            phase.easing = easing;
+            phase.delay = from * d * distance;
+            phase.span = (until - from) * d * distance;
         };
         if (dark) {
             // The wipe over the first 80%; the rest from 17.5%, fading until
             // 85% and shrinking until the end.
-            set(wallpaperWipe, 0, 0.8);
-            set(uiFadePhase, 0.175, 0.85);
-            set(uiMovePhase, 0.175, 1);
+            set(wallpaperWipe, 0, 0.8, Easing.InOutSine);
+            set(uiFadePhase, 0.175, 0.85, Easing.InOutSine);
+            set(uiMovePhase, 0.175, 1, Easing.InOutSine);
         } else {
-            // The rest fade in over the first half and grow over the first
-            // 60%; the wipe from 17.5% until the end.
-            set(uiFadePhase, 0, 0.5);
-            set(uiMovePhase, 0, 0.6);
-            set(wallpaperWipe, 0.175, 1);
+            // Waking answers at once, easing out: the rest fade in over the
+            // first half and grow over the first 70%; the wipe from 10% until
+            // the end.
+            set(uiFadePhase, 0, 0.5, Easing.OutCubic);
+            set(uiMovePhase, 0, 0.7, Easing.OutCubic);
+            set(wallpaperWipe, 0.1, 1, Easing.OutSine);
         }
         sleepAnimation.start();
     }
@@ -120,7 +170,7 @@ Item {
         iface: "org.kde.HorizonLock"
         // The watcher calls "dbus" + the signal's name.
         function dbusscreenSleep(level: real, duration: int): void {
-            root.animateSleep(level, duration);
+            root.sleepSignal(level, duration);
         }
     }
     // While the screen turns off or wakes, the wallpaper is drawn here, over

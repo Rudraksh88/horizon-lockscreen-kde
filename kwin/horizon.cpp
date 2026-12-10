@@ -154,8 +154,9 @@ static constexpr float s_driftSettle = 1400; // ms
 // As the screen turns off over the lock screen, the greeter fades and shrinks
 // its layers to black in the time KWin gives the screen before it turns off
 // (kwinrc [Effect-Kscreen] Duration, 250 ms by default); waking, it returns
-// over s_wakeDuration, or longer if the greeter takes longer.
-static constexpr int s_wakeDuration = 900; // ms
+// over s_wakeDuration, or longer if the greeter takes longer. KWin's own fade
+// is held meanwhile (holdKscreen).
+static constexpr int s_wakeDuration = 700; // ms
 
 static QString transitionRecordPath()
 {
@@ -215,6 +216,8 @@ HorizonEffect::HorizonEffect()
         connect(locker, &ScreenLocker::KSldApp::aboutToLock, this, &HorizonEffect::beginLock);
         // Do not use screenLockingChanged(false): it also means AcquiringLock.
         connect(locker, &ScreenLocker::KSldApp::unlocked, this, &HorizonEffect::beginUnlock);
+        // Queued, outside the locker's own signal: unloading deletes an effect.
+        connect(locker, &ScreenLocker::KSldApp::lockStateChanged, this, &HorizonEffect::holdKscreen, Qt::QueuedConnection);
         m_greeterRelease.setSingleShot(true);
         m_greeterRelease.setInterval(s_greeterHold);
         connect(&m_greeterRelease, &QTimer::timeout, this, &HorizonEffect::releaseGreeter);
@@ -259,6 +262,8 @@ HorizonEffect::HorizonEffect()
     }
     m_wallpaperReload.start();
     connect(workspace(), &Workspace::dpmsStateChanged, this, &HorizonEffect::dpmsChanged);
+    // A session already locked, once KWin has loaded every effect.
+    QTimer::singleShot(0, this, &HorizonEffect::holdKscreen);
     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
         QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
         QStringLiteral("PrepareForSleep"), this, SLOT(prepareForSleep(bool)));
@@ -573,19 +578,57 @@ void HorizonEffect::dpmsChanged(std::chrono::milliseconds animationTime)
 {
     switch (workspace()->dpmsState()) {
     case Workspace::DpmsState::AboutToTurnOff:
+        m_screenOff = true;
         // Over the lock screen alone, and not during its own transitions.
         if (sessionUnlocked() || m_phase != Phase::Idle) return;
         m_screenDark = true;
         Q_EMIT screenSleep(1, int(animationTime.count()));
         break;
-    case Workspace::DpmsState::On:
-        if (!m_screenDark) return;
+    case Workspace::DpmsState::On: {
+        // The screen may have gone off without the greeter going dark: idle
+        // turned it off before the lock, or a suspend asked for it while the
+        // session was unlocked and locked it on the way down. Locked now, it
+        // wakes the greeter all the same, which then starts from dark, as
+        // KWin's own fade in does; else only that plain fade would show.
+        const bool wake = m_screenDark || (m_screenOff && !sessionUnlocked() && m_phase == Phase::Idle);
         m_screenDark = false;
-        Q_EMIT screenSleep(0, s_wakeDuration);
+        m_screenOff = false;
+        if (wake) Q_EMIT screenSleep(0, s_wakeDuration);
         break;
+    }
     case Workspace::DpmsState::TurningOff:
     case Workspace::DpmsState::Off:
+        m_screenOff = true;
         break;
+    }
+    // A hold put off while KWin faded the screen out; after kscreen has
+    // seen this change too.
+    QTimer::singleShot(0, this, &HorizonEffect::holdKscreen);
+}
+
+// KWin's kscreen effect fades every window to black as the screen turns off
+// and back as it wakes, the greeter's too, over the greeter's own fade: the
+// two multiply into a fade that starts late and runs slow, and waking, it
+// starts from black again even when the greeter is turning back partway. So
+// while the session is locked, when the greeter fades itself, it is
+// unloaded, and loaded again at the unlock; never while it is fading the
+// screen out, which would flash the screen back before it turns off. If this
+// effect is itself unloaded while locked, kscreen stays unloaded until KWin
+// restarts: loading an effect while KWin unloads every effect is not safe.
+void HorizonEffect::holdKscreen()
+{
+    static const QString kscreen = QStringLiteral("kscreen");
+    const bool hold = !sessionUnlocked();
+    if (hold == m_kscreenHeld || workspace()->dpmsState() == Workspace::DpmsState::AboutToTurnOff) return;
+    if (hold) {
+        if (!effects->isEffectLoaded(kscreen)) return;
+        effects->unloadEffect(kscreen);
+        m_kscreenHeld = true;
+        qCInfo(horizonLog) << "Holding KWin's kscreen effect while locked";
+    } else {
+        m_kscreenHeld = false;
+        if (!effects->isEffectLoaded(kscreen)) effects->loadEffect(kscreen);
+        qCInfo(horizonLog) << "Restored KWin's kscreen effect";
     }
 }
 
