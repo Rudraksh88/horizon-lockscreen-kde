@@ -155,6 +155,23 @@ TrayButton {
         if (deviceState === deviceFailed || state === deactivated)
             failJoin(qsTr("Couldn’t join “%1”.").arg(joining.ssid));
     }
+    // The screen stays on while a join is pending: powerdevil turns it off
+    // after ten idle seconds when locked, and ignores inhibitions then, so
+    // this tells KWin of activity (as org.freedesktop.ScreenSaver's
+    // SimulateUserActivity does) well inside that.
+    Timer {
+        running: tray.joining !== null
+        interval: 4000
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: DBus.SessionBus.asyncCall({
+            service: "org.freedesktop.ScreenSaver",
+            path: "/ScreenSaver",
+            iface: "org.freedesktop.ScreenSaver",
+            member: "SimulateUserActivity",
+            arguments: []
+        })
+    }
     Timer {
         id: needAuthTimeout
         interval: 2500

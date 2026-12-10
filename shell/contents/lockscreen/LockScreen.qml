@@ -389,6 +389,22 @@ Item {
             glyphHeight: 30
         }
     }
+    // The dialog's glass shows the wallpaper blurred half as much as the
+    // greeter's own, made only while the dialog is up.
+    Backdrop {
+        id: dialogBackdrop
+        shift: greeter.wallpaperDrift
+        width: root.width
+        height: root.height
+        visible: false
+        layer.enabled: wifiDialog.open
+        source: greeter.clearBackdrop
+        autoPaddingEnabled: false
+        blurEnabled: true
+        blurMax: 64
+        blur: 0.25
+        saturation: 0.25
+    }
     GlassDialog {
         id: wifiDialog
         objectName: "wifiDialog"
@@ -397,7 +413,7 @@ Item {
         anchors.fill: parent
         z: 10
         opacity: root.uiFade
-        backdrop: greeter.backdrop
+        backdrop: dialogBackdrop
         cardWidth: 320
         icon: Component { WifiBadge {} }
         headline: network ? qsTr("The Wi-Fi network “%1” requires a %2 password.").arg(network.ssid).arg(network.security) : ""

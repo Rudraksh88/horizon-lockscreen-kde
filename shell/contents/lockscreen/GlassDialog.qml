@@ -9,8 +9,9 @@ import org.kde.kirigami as Kirigami
 // (qml/Plate.qml) draws it as a window: a translucent squircle card over a
 // dimmed screen, with an icon, a headline, an optional entry field and pill
 // buttons. A lock screen shows no other windows, so where macdialog's card is
-// frosted by the compositor, this one is GlassCapsule over the greeter's
-// blurred backdrop, with the dim folded into its fill.
+// frosted by the compositor, this one is GlassCapsule over a blurred backdrop
+// given to it, with the dim folded into its fill, and lit at its edge by
+// MusiK's vibrant glass light (GlassEdge) where macdialog has bellrim.frag.
 //
 // Fill it over the whole screen and call ask(). A button or key answers with
 // answered(code, value); value is what was typed, and only for the accepting
@@ -269,22 +270,49 @@ Item {
             offset: Qt.vector2d(0, 16)
             color: Qt.rgba(0, 0, 0, 0.3)
         }
+        // The body: the backdrop through the card's fill. Its own light and
+        // ring are off: GlassEdge draws them.
         GlassCapsule {
             anchors.fill: parent
             backdrop: root.backdrop
             radius: root.radius
             cornerRatio: root.cornerRatio
             fillColor: root.fill
-            // macdialog's bell light and dark ring, at its 0.65 on a dark card.
-            rimDepth: 1.0
-            rimLight: 0.328 * 0.65
-            deepDepth: 30.7
-            deepLight: 0.04 * 0.65
-            sideRim: 1
-            outerWidth: 1
-            outerOpacity: 0.38
-            outerCenterStrength: 0.45
-            outerCornerReach: 0.3
+            rimLight: 0
+            deepLight: 0
+            outerOpacity: 0
+        }
+        // What the edge light sits on, for its hue and its frost: the body
+        // again in the card's own coordinates (GlassCapsule samples by screen
+        // position, so a copy of it would sample the wrong place), the
+        // backdrop under the card with the fill over it.
+        Item {
+            id: tintBody
+            width: card.width
+            height: card.height
+            visible: false
+            ShaderEffectSource {
+                anchors.fill: parent
+                sourceItem: root.visible ? root.backdrop : null
+                sourceRect: Qt.rect(card.x, card.y, card.width, card.height)
+            }
+            Rectangle { anchors.fill: parent; color: root.fill }
+        }
+        ShaderEffectSource {
+            id: bodyTint
+            sourceItem: root.visible ? tintBody : null
+            textureSize: Qt.size(Math.max(1, Math.ceil(card.width / 4)), Math.max(1, Math.ceil(card.height / 4)))
+            mipmap: true
+            smooth: true
+            visible: false
+        }
+        // MusiK's vibrant glass edge: the outline, the bell light and its
+        // glow, tinted by the body, over a frosted strip.
+        GlassEdge {
+            anchors.fill: parent
+            radius: root.radius
+            handle: root.cornerRatio
+            tintSource: bodyTint
         }
 
         ColumnLayout {
