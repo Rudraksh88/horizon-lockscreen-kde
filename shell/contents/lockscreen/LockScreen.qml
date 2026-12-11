@@ -179,11 +179,11 @@ Item {
             set(uiMovePhase, 0.175, 0.75, Easing.InOutSine);
         } else {
             // Waking answers at once, easing out: the rest fade in over the
-            // first half and grow over the first 70%; the wipe from 10% until
-            // the end.
+            // first half and grow over the first 70%; the wipe from 10% to
+            // 80%, all of it done by then.
             set(uiFadePhase, 0, 0.5, Easing.OutCubic);
             set(uiMovePhase, 0, 0.7, Easing.OutCubic);
-            set(wallpaperWipe, 0.1, 1, Easing.OutSine);
+            set(wallpaperWipe, 0.1, 0.8, Easing.OutSine);
         }
         sleepAnimation.start();
     }
